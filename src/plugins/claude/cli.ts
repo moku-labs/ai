@@ -67,6 +67,26 @@ const KILL_GRACE_MS = 5000;
 /** Name of the only tool a call with images may use. */
 const READ_TOOL = "Read";
 
+/** Env vars that make the claude CLI bill the API instead of the Claude plan. */
+const API_BILLING_ENV = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"];
+
+/**
+ * The child's environment: the parent's, without the API credentials, so
+ * `claude -p` always runs on the plan login. Bun loads `.env.local` into
+ * the parent, so a project's API key would otherwise reach the child.
+ *
+ * @returns A copy of the parent env without {@link API_BILLING_ENV}.
+ * @example
+ * ```ts
+ * planBilledEnvironment().ANTHROPIC_API_KEY; // => undefined
+ * ```
+ */
+function planBilledEnvironment(): NodeJS.ProcessEnv {
+  const env = { ...process.env }; // @env-allow passthrough to the claude child
+  for (const name of API_BILLING_ENV) delete env[name];
+  return env;
+}
+
 /**
  * Builds the `claude -p` argv. The prompt is not in it: it goes on stdin.
  * Never `--bare`, which disables OAuth and so breaks plan billing.
@@ -163,7 +183,7 @@ function spawnError(error: NodeJS.ErrnoException, bin: string): Error {
  * Runs the claude CLI once: writes the prompt to stdin and closes it,
  * collects stdout in full and the stderr tail. Resolves on any exit code,
  * because claude prints a JSON result even when it exits 1. Kills it with
- * SIGTERM on timeout or caller abort.
+ * SIGTERM on timeout or caller abort. The child gets {@link planBilledEnvironment}.
  *
  * @param options - Executable, argv, cwd, stdin text, timeout and signal.
  * @returns The exit code, signal, stdout and stderr tail.
@@ -184,6 +204,7 @@ export function runClaude(options: RunClaudeOptions): Promise<ClaudeRun> {
     // Spawn and track why we kill
     const child = spawn(options.bin, options.args, {
       cwd: options.cwd,
+      env: planBilledEnvironment(),
       stdio: ["pipe", "pipe", "pipe"]
     });
     const stdoutChunks: Buffer[] = [];
