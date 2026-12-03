@@ -39,6 +39,7 @@ claude -p --output-format json --no-session-persistence
 
 - The default system prompt is `Answer the request directly. Output only the answer.` It replaces Claude Code's coding-agent prompt.
 - No `--bare`: it disables OAuth, so plan billing breaks.
+- The child gets the parent env without `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN`. Either one makes the CLI bill the API, not the plan.
 - `--json-schema` carries `params.responseSchema` as compact JSON, without a top-level `$schema`. The CLI rejects
   that key. It accepts `propertyNames`, record maps and optional keys (checked live with 2.1.280). The schema is
   not in the prompt.

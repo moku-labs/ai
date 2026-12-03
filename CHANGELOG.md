@@ -115,6 +115,11 @@ All notable changes to `@moku-labs/ai` are listed here. The format follows
 
 ### Fixed
 
+- **claude: the CLI child no longer gets `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`.** `claude -p`
+  inherited the parent env, and Bun loads `.env.local` into it, so a project's API key reached the
+  child. With a key, the CLI bills the API and not the Claude plan: every call failed with "Credit
+  balance is too low." while the provider reported $0, plan-billed. The child now gets the parent env
+  without these two vars.
 - **journal: `busy_timeout` is set before the WAL switch.** On a brand-new journal the
   `journal_mode = WAL` pragma takes a lock. A second process that started at the same moment could
   throw "database is locked" (1 of 280 parallel first starts). Now it waits.

@@ -1,7 +1,7 @@
 import { chmodSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PromptGenUnavailableError } from "../../../promptGen/contract";
 import { buildClaudeArguments, DEFAULT_SYSTEM, isBinResolvable, runClaude } from "../../cli";
 import { RetryableProviderError, TerminalProviderError } from "../../errors";
@@ -118,6 +118,25 @@ describe("runClaude", () => {
     expect(run.stdout.trim()).toBe(SUCCESS_STDOUT);
     expect(readFileSync(path.join(root, "stdin.txt"), "utf8")).toBe("Score this frame.");
     expect(readFileSync(path.join(root, "cwd.txt"), "utf8").trim()).toBe(realpathSync(root));
+  });
+
+  it("drops ANTHROPIC_API_KEY and ANTHROPIC_AUTH_TOKEN from the child env, keeps the rest", async () => {
+    // Bug: the parent's API key reached the CLI, which then billed the empty API balance.
+    vi.stubEnv("ANTHROPIC_API_KEY", "sk-test-parent-key");
+    vi.stubEnv("ANTHROPIC_AUTH_TOKEN", "test-parent-token");
+    vi.stubEnv("MOKU_CLAUDE_KEEP", "kept");
+    const bin = writeFakeClaude(root, `env > "${root}/env.txt"`);
+
+    try {
+      await runClaude({ bin, args: [], cwd: root, stdin: "p", timeoutMs: 5000 });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+
+    const childEnv = readFileSync(path.join(root, "env.txt"), "utf8").split("\n");
+    expect(childEnv.some(line => line.startsWith("ANTHROPIC_API_KEY="))).toBe(false);
+    expect(childEnv.some(line => line.startsWith("ANTHROPIC_AUTH_TOKEN="))).toBe(false);
+    expect(childEnv).toContain("MOKU_CLAUDE_KEEP=kept");
   });
 
   it("resolves with the exit code, stdout and stderr tail on a non-zero exit", async () => {
