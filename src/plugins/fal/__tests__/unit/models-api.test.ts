@@ -36,12 +36,13 @@ describe("createFalApi().models()", () => {
     ]);
   });
 
-  it("lists the three upscale models per second of source video", () => {
+  it("lists the four upscale models per second of source video", () => {
     // Bug: upscale has no lister, or its rows carry another billing unit than per second.
     expect(createFalApi(createTestCtx()).models("upscale")).toEqual([
       { id: "starlight-fast-2", price: { usd: 0.06, per: "second" } },
       { id: "starlight-precise-2.6", price: { usd: 0.12, per: "second" } },
-      { id: "proteus", price: { usd: 0.02, per: "second" } }
+      { id: "proteus", price: { usd: 0.02, per: "second" } },
+      { id: "flashvsr-plus", price: { usd: 0.025, per: "second" } }
     ]);
   });
 

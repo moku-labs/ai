@@ -1,7 +1,7 @@
 import { afterAll, afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import type { UpscaleHandler, UpscaleRequest } from "../../../upscale/contract";
 import { encodeJobId } from "../../client/queue";
-import { RetryableProviderError, TerminalProviderError } from "../../errors";
+import { FlaggedProviderError, RetryableProviderError, TerminalProviderError } from "../../errors";
 import { createUpscaleHandler } from "../../upscale/handler";
 import {
   bytesResponse,
@@ -282,6 +282,67 @@ describe("poll", () => {
       "fal:upscale:failed",
       expect.objectContaining({ requestId: "req-1" })
     );
+  });
+});
+
+describe("flashvsr-plus", () => {
+  const FLASH_ENDPOINT = "fal-ai/flashvsr-plus";
+  const FLASH_REQUEST: UpscaleRequest = {
+    ...REQUEST,
+    model: "flashvsr-plus",
+    factor: 2.25,
+    seconds: 8,
+    params: { enable_safety_checker: false }
+  };
+  const FLASH_JOB_ID = encodeJobId({
+    endpoint: FLASH_ENDPOINT,
+    requestId: "req-f",
+    statusUrl: "https://queue.fal.run/fal-ai/flashvsr-plus/requests/req-f/status",
+    responseUrl: "https://queue.fal.run/fal-ai/flashvsr-plus/requests/req-f"
+  });
+
+  it("posts the FlashVSR+ body with video_url to its own endpoint", async () => {
+    // Bug: the alias posts to a Topaz endpoint, or the studio's safety flag is lost on the wire.
+    const fetchMock = stubStorageFetch(submitResponse("req-f"));
+    await createUpscaleHandler(createTestCtx()).submit(FLASH_REQUEST, {});
+
+    const posts = callsOf(fetchMock).filter(
+      call => call.url === `https://queue.fal.run/${FLASH_ENDPOINT}`
+    );
+    expect(posts).toHaveLength(1);
+    expect(jsonBodyOf(posts[0])).toEqual({
+      enable_safety_checker: false,
+      model: "base",
+      temporal_compression: 1,
+      color_fix: true,
+      upscale_factor: 2.25,
+      video_url: expect.stringMatching(/^https:\/\/cdn\.fal\.test\/file\/[0-9a-f]{16}\.mp4$/)
+    });
+  });
+
+  it("reads video.url of a FlashVSR+ result and bills 8 s at 0.025", async () => {
+    // Bug: the FlashVSR+ result shape is not read, or the job is billed at a Topaz rate.
+    stubFetch(
+      ...finishedJob(
+        { url: "https://cdn.fal.test/out.mp4", content_type: "video/mp4" },
+        bytesResponse(UPSCALED)
+      )
+    );
+    const poll = await createUpscaleHandler(createTestCtx()).poll(FLASH_JOB_ID, FLASH_REQUEST, {});
+    expect(poll).toMatchObject({ state: "done", mimeType: "video/mp4", costUsd: 0.2 });
+  });
+
+  it("fails a 422 content_policy_violation result as content-policy", async () => {
+    // Bug: fal's refusal of a violent segment is retried as a generic error instead of reaching the studio fallback.
+    stubFetch(
+      jsonResponse(200, { status: "COMPLETED" }),
+      jsonResponse(422, { detail: [{ msg: "flagged", type: "content_policy_violation" }] })
+    );
+    const poll = await createUpscaleHandler(createTestCtx()).poll(FLASH_JOB_ID, FLASH_REQUEST, {});
+    expect(poll.state).toBe("failed");
+    const { error } = poll as { error: unknown };
+    expect(error).toBeInstanceOf(FlaggedProviderError);
+    expect(error).toMatchObject({ kind: "content-policy" });
   });
 });
 

@@ -28,16 +28,21 @@ function errorOf(check: (request: never) => unknown, request: unknown): unknown 
 describe("catalog", () => {
   it("lists the aliases in catalog order", () => {
     // Bug: models("upscale") lists in another order than the catalog.
-    expect(upscaleAliases()).toEqual(["starlight-fast-2", "starlight-precise-2.6", "proteus"]);
+    expect(upscaleAliases()).toEqual([
+      "starlight-fast-2",
+      "starlight-precise-2.6",
+      "proteus",
+      "flashvsr-plus"
+    ]);
   });
 
-  it("rejects an unknown alias with a terminal 400 listing the three", () => {
+  it("rejects an unknown alias with a terminal 400 listing the four", () => {
     // Bug: an unknown alias falls back to another model and bills a different rate.
     expect(errorOf(checkUpscaleEstimate, { ...REQUEST, model: "topaz" })).toMatchObject({
       name: "TerminalProviderError",
       status: 400,
       message:
-        '[ai] Unknown fal upscale model "topaz".\n  Use one of: starlight-fast-2, starlight-precise-2.6, proteus.'
+        '[ai] Unknown fal upscale model "topaz".\n  Use one of: starlight-fast-2, starlight-precise-2.6, proteus, flashvsr-plus.'
     });
   });
 });
@@ -135,5 +140,25 @@ describe("bodies", () => {
     expect(checked.endpoint).toBe(endpoint);
     expect(checked.body(request)).toEqual(body);
     expect(checked.body(request)).not.toHaveProperty("video_url");
+  });
+
+  it("flashvsr-plus posts base, tc 1 and color_fix with the caller's safety flag, and no H264_output", () => {
+    // Bug: a build item downgrades to turbo or tc 4 through params, the safety flag the studio sends is
+    // dropped, or the Topaz-only H264_output reaches an endpoint that does not know it.
+    const request: UpscaleRequest = {
+      ...REQUEST,
+      model: "flashvsr-plus",
+      factor: 2.25,
+      params: { enable_safety_checker: false, model: "turbo", temporal_compression: 4 }
+    };
+    const checked = checkUpscaleRequest(request).model;
+    expect(checked.endpoint).toBe("fal-ai/flashvsr-plus");
+    expect(checked.body(request)).toEqual({
+      enable_safety_checker: false,
+      model: "base",
+      temporal_compression: 1,
+      color_fix: true,
+      upscale_factor: 2.25
+    });
   });
 });

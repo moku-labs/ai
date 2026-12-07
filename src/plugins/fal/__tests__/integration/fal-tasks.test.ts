@@ -221,7 +221,8 @@ describe("fal seven-task integration", () => {
     expect(app.fal.models("upscale").map(model => model.id)).toEqual([
       "starlight-fast-2",
       "starlight-precise-2.6",
-      "proteus"
+      "proteus",
+      "flashvsr-plus"
     ]);
 
     await app.stop();

@@ -17,7 +17,11 @@ import { TerminalProviderError } from "../errors";
  * const alias: UpscaleAlias = "starlight-fast-2";
  * ```
  */
-export type UpscaleAlias = "starlight-fast-2" | "starlight-precise-2.6" | "proteus";
+export type UpscaleAlias =
+  | "starlight-fast-2"
+  | "starlight-precise-2.6"
+  | "proteus"
+  | "flashvsr-plus";
 
 /**
  * One catalog row: plain data.
@@ -52,7 +56,7 @@ export type ResolvedUpscaleModel = UpscaleModel & {
 /** Status of a request refused before any charge. */
 const BAD_REQUEST = 400;
 
-/** Smallest and largest upscale factor fal's Topaz endpoints take. */
+/** Smallest and largest upscale factor fal's Topaz and FlashVSR+ endpoints take. */
 const FACTOR_RANGE = { min: 1, max: 4 };
 
 /** MIME type prefix every input video carries. */
@@ -99,6 +103,13 @@ export const upscaleModels: Readonly<Record<UpscaleAlias, UpscaleModel>> = {
   proteus: {
     endpoint: "fal-ai/topaz/upscale/video",
     fixed: { H264_output: true }
+  },
+  // Not Topaz: no H264_output (the endpoint writes X264 .mp4 by default). base at tc 1 is
+  // the quality that matched Starlight; color_fix keeps the colors of the Starlight segments
+  // around it (without it the output runs warmer than the source).
+  "flashvsr-plus": {
+    endpoint: "fal-ai/flashvsr-plus",
+    fixed: { model: "base", temporal_compression: 1, color_fix: true }
   }
 };
 
@@ -122,7 +133,7 @@ function isUpscaleAlias(model: string): model is UpscaleAlias {
  * @returns Alias list.
  * @example
  * ```ts
- * upscaleAliases(); // => ["starlight-fast-2", "starlight-precise-2.6", "proteus"]
+ * upscaleAliases(); // => ["starlight-fast-2", "starlight-precise-2.6", "proteus", "flashvsr-plus"]
  * ```
  */
 export function upscaleAliases(): UpscaleAlias[] {
