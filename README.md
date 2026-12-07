@@ -508,7 +508,7 @@ items:
 ```
 
 The draft is 480p and cheap. The final re-renders that draft at 1080p, with the same
-motion, face and audio. A draft can be finalized for 7 days.
+motion, face and audio. There is no local age check: Ark answers 404 for a draft it has deleted.
 
 For a real person, register the portrait instead. An `asset` item registers it once,
 in your own Ark account; the video items `$ref` it and Ark gets `asset://<id>`:

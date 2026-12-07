@@ -387,10 +387,13 @@ check runs before any call. Each failure is a plain error: terminal, nothing bil
 | The journal is open | `[ai] ark needs the journal to find a draft.\n  Call app.start() first.` |
 | A draft record exists | `[ai] ark has no draft task for input.fromDraft.\n  Make the draft with provider ark and params.draft: true, in this project.` |
 | Same model as the draft | `[ai] Draft <taskId> was made with <model>.\n  Set input.model to <model>.` |
-| Draft younger than 7 days | `[ai] ark draft <taskId> expired on <ISO date>.\n  Bump params.generation on the draft item to render it again.` |
 
-**The 7-day rule.** Ark keeps a draft id valid for 7 days from the draft's `created_at`. After that,
-bump `params.generation` on the draft item: the draft renders again, and so does the final.
+**Behaviour: no local age check.** A draft of any age is sent to Ark. Ark decides whether it is
+still usable: it answers 404 `ResourceNotFound` for a draft task it has deleted, and that 404 is the
+error you see (`[ai] ark /contents/generations/tasks failed (404 ResourceNotFound): ...`, terminal).
+Real data from 2026-12-07: a draft from 2026-11-18 got 404 on GET `/contents/generations/tasks/<id>`,
+and one from 2026-12-03 got 200. To render a deleted draft again, bump `params.generation` on the
+draft item.
 
 From code, pass the draft clip with its sha256 as `hash`, and `prompt: ""`:
 
@@ -413,8 +416,7 @@ the rate comes from the draft record.
 | No `withVideoInput` (written before 0.15.3), or no record | $11.7, with an `ark:cost:draft-input-unknown` warning | $3.999996 |
 
 A record without the field gets the base price: it is the higher one, so the recorded cost is never
-below the bill. Such a record is gone in 7 days, with its draft id. To fix one sooner, bump
-`params.generation` on the draft item.
+below the bill. To fix one, bump `params.generation` on the draft item.
 
 Before `app.start()` the journal is closed: a draft is still returned, but its record is skipped with
 one `ark:journal:closed` warning, and a final fails.
@@ -616,7 +618,7 @@ to register the portraits in the new account.
 | `listAssets` with an empty `filter.groupId`, or `deleteAssetGroup` with an empty `groupId` | Plain error before any call: `[ai] ark asset groupId must not be empty.\n  Pass a valid groupId.` |
 | A key not set, unknown model or param, bad seconds, resolution, ratio or ref count, bad `url` or image | Plain two-line error before any call: terminal after one attempt, nothing billed |
 | A draft on a model without drafts, or not at 480p; `params.draft` other than `true` | Plain two-line error before any call (see [Draft → final](#draft--final)) |
-| A final that breaks a rule: not a video, extra inputs, not 1080p, journal closed, no draft, other model, expired | Plain two-line error before any call (see [Draft → final](#draft--final)) |
+| A final that breaks a rule: not a video, extra inputs, not 1080p, journal closed, no draft, other model | Plain two-line error before any call (see [Draft → final](#draft--final)) |
 | Seedream: unknown image model, refs, bad `params.images` or refs plus images over 15, unknown param, unknown aspect, size under the minimum | Plain two-line error before any call |
 | Seedream error body without an `error` wrapper (`{ code, message }`) | Read like a wrapped one: terminal with ark's code and message |
 
@@ -657,7 +659,7 @@ type ArkDraftRecord = {
   taskId: string;
   model: string;
   seed: number | undefined;
-  createdAt: number; // ms since the epoch; the draft id is valid 7 days from here
+  createdAt: number; // ms since the epoch
   withVideoInput: boolean | undefined; // undefined on a record written before 0.15.3
 };
 ```
@@ -672,16 +674,15 @@ It returns undefined, and never throws, when:
 The lookup is scoped to this region and API key. A draft made with another key or in another
 region is not found. The API key and the account fingerprint are never returned.
 
-It does not check the age or the model. Compare `createdAt` yourself before a final:
+It does not check the model or the age. Ark decides whether a draft is still usable: a deleted
+draft task answers 404 `ResourceNotFound` on the final.
 
 ```ts
-const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
-
 const record = app.ark.draftRecord(draftSha256);
 // => { taskId: "cgt-20260930171041-8mowm", model: "dreamina-seedance-2-5-260628",
 //      seed: 76282, createdAt: 1790759442000, withVideoInput: false }
-const isFresh = record !== undefined && Date.now() - record.createdAt < SEVEN_DAYS_MS;
-// isFresh: queue the final. Otherwise render the draft again first.
+const hasDraft = record !== undefined;
+// hasDraft: queue the final. Otherwise make the draft first.
 ```
 
 ### Asset library
@@ -794,4 +795,4 @@ an `// unverified:` note. Built request bodies are compared with `toEqual` again
 drift from the docs fails a test. The integration tests run the full framework on mocked fetch: one
 asset item and two clips, reuse on a second run, a refused asset that blocks both clips, both
 facades; and the image → draft → final build file above, its reuse on a second run, and a final
-added after 7 days that fails with no call.
+added 30 days later that is sent to Ark and fails on its 404.

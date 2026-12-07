@@ -366,7 +366,7 @@ export const FINAL_VIDEO_URL = "https://example.invalid/final.mp4";
 /** Redacted image URL of the Seedream response. */
 export const SEEDREAM_IMAGE_URL = "https://example.invalid/key.jpeg";
 
-/** `created_at` of the live draft, in ms: the start of its 7-day validity. */
+/** `created_at` of the live draft, in ms. */
 export const DRAFT_CREATED_MS = 1_790_759_442_000;
 
 // source: live BytePlus intl 2026-09-30 (GET task: a succeeded 2.5 draft, 480p, draft: true)

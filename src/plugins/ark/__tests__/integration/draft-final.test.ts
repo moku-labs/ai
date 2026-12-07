@@ -33,8 +33,8 @@ import {
 // README's draft → final build file on mocked fetch: a Seedream key image,
 // a Seedance 2.5 draft that `$ref`s it, and a 1080p final from the draft.
 // The fetch mock answers with the live BytePlus bodies in ../fixtures.ts.
-// `Date.now()` is pinned relative to the live draft's `created_at`, because
-// a draft id is valid for 7 days only.
+// `Date.now()` is pinned relative to the live draft's `created_at`. There
+// is no local age check: ark answers 404 for a draft task it has deleted.
 // ---------------------------------------------------------------------------
 
 /** The Seedance model of the draft and the final. */
@@ -88,6 +88,15 @@ const fixtureEnvProvider: EnvProvider = {
   })
 };
 
+// source: live BytePlus intl 2026-12-07 (a draft from 2026-11-18 answered 404 ResourceNotFound)
+// unverified: the exact message text; the status and code are what ark sent.
+const DRAFT_NOT_FOUND = {
+  error: {
+    code: "ResourceNotFound",
+    message: `The specified task ${DRAFT_TASK_ID} is not found`
+  }
+};
+
 /** The real clock, captured before any spy. */
 const realNow = Date.now.bind(Date);
 
@@ -122,18 +131,22 @@ function isFinalPost(init: RequestInit | undefined): boolean {
 /**
  * Stubs global fetch by URL with the live BytePlus bodies.
  *
+ * @param draftGone - When true, the final POST answers 404 ResourceNotFound, as ark does for a deleted draft task.
  * @returns The fetch mock.
  * @example
  * ```ts
  * const fetchMock = stubArk();
  * ```
  */
-function stubArk(): ReturnType<typeof vi.fn> {
+function stubArk(draftGone = false): ReturnType<typeof vi.fn> {
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     if (url === INTL_IMAGES_URL) return jsonResponse(200, LIVE_SEEDREAM_RESPONSE);
     if (url === SEEDREAM_IMAGE_URL) return bytesResponse(KEY_IMAGE, "image/jpeg");
     if (url === INTL_TASKS_URL) {
-      return jsonResponse(200, { id: isFinalPost(init) ? FINAL_TASK_ID : DRAFT_TASK_ID });
+      if (!isFinalPost(init)) return jsonResponse(200, { id: DRAFT_TASK_ID });
+      return draftGone
+        ? jsonResponse(404, DRAFT_NOT_FOUND)
+        : jsonResponse(200, { id: FINAL_TASK_ID });
     }
     if (url === `${INTL_TASKS_URL}/${DRAFT_TASK_ID}`) return jsonResponse(200, LIVE_DRAFT_TASK);
     if (url === `${INTL_TASKS_URL}/${FINAL_TASK_ID}`) return jsonResponse(200, LIVE_FINAL_TASK);
@@ -337,24 +350,32 @@ describe("ark: image → draft → final through the full framework", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("fails a final added 7 days after its draft, with the expired message and no fetch", async () => {
+  it("sends a final added 30 days after its draft to ark, and fails it terminally on ark's 404", async () => {
     await writeFile(path.join(tempDir, "e01.moku.yaml"), DRAFT_ITEMS);
-    const fetchMock = stubArk();
+    const fetchMock = stubArk(true);
     const first = await startApp();
     await first.runner.run({ files });
     await stopAll();
     fetchMock.mockClear();
 
-    // A week later, the final joins the build file.
-    setClock(DRAFT_CREATED_MS + 7 * 24 * 60 * 60 * 1000);
+    // A month later, the final joins the build file; ark has deleted the draft task.
+    setClock(DRAFT_CREATED_MS + 30 * 24 * 60 * 60 * 1000);
     await writeFile(path.join(tempDir, "e01.moku.yaml"), DRAFT_FINAL_YAML);
     const app = await startApp();
     const result = await app.runner.run({ files });
 
+    // Ark is asked once, with the draft task: no local age check, no retry.
     expect(result.totals).toMatchObject({ total: 3, done: 2, failed: 1 });
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(postedTo(fetchMock, INTL_TASKS_URL)).toEqual([
+      {
+        model: MODEL,
+        content: [{ type: "draft_task", draft_task: { id: DRAFT_TASK_ID } }],
+        resolution: "1080p",
+        watermark: false
+      }
+    ]);
 
-    // The same final through the facade names the expiry.
+    // The same final through the facade surfaces ark's 404.
     const draft = {
       path: path.join(tempDir, "draft.mp4"),
       mimeType: "video/mp4",
@@ -364,8 +385,7 @@ describe("ark: image → draft → final through the full framework", () => {
     await expect(
       app.video.generate({ model: MODEL, prompt: "", fromDraft: draft }, { provider: "ark" })
     ).rejects.toThrow(
-      `[ai] ark draft ${DRAFT_TASK_ID} expired on 2026-10-07T09:10:42.000Z.\n  Bump params.generation on the draft item to render it again.`
+      `[ai] ark /contents/generations/tasks failed (404 ResourceNotFound): ${DRAFT_NOT_FOUND.error.message}.`
     );
-    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

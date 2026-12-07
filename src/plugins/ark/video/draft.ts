@@ -36,16 +36,6 @@ export const DRAFT_RESOLUTION = "480p";
  */
 export const FINAL_RESOLUTION = "1080p";
 
-/**
- * How long ark keeps a draft task id valid, from its creation: 7 days, ms.
- *
- * @example
- * ```ts
- * DRAFT_TTL_MS; // => 604800000
- * ```
- */
-export const DRAFT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-
 /** Provider of the draft records in the journal. */
 const PROVIDER = "ark";
 
