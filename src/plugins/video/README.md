@@ -70,7 +70,7 @@ supports it (Seedance 2.5).
 - The draft item sets `params.draft: true`.
 - The final item sets `input.fromDraft: { $ref: <draft item> }`. It may omit `prompt`.
 - The final renders at `1080p` only.
-- Draft ids expire after 7 days. Render the final before then.
+- A draft of any age is sent to the provider. Ark answers 404 for a draft task it has deleted.
 
 ```yaml
 items:
