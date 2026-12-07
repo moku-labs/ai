@@ -1061,7 +1061,7 @@ function, and execute is, or submit and poll both are.
 Draft → final (only ark, Seedance 2.5): the draft item sets params.draft: true; the final
 item sets input.fromDraft: { $ref: <draft item> } and may omit prompt. The provider reuses
 the draft's prompt, frames, duration, ratio, seed and audio; the final renders at 1080p
-only; draft ids expire after 7 days. Providers without a draft mode refuse fromDraft.
+only; no local age check, ark answers 404 for a deleted draft. Providers without a draft mode refuse fromDraft.
 
 Config + API (src/plugins/video/types.ts):
 
