@@ -3,13 +3,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import type { VideoFile, VideoRequest } from "../../../video/contract";
 import { resolveArkModel } from "../../models";
 import type { EstimateRequest } from "../../types";
-import {
-  DRAFT_TTL_MS,
-  defaultResolutionOf,
-  isDraftTask,
-  parseDraftRecord,
-  sha256Hex
-} from "../../video/draft";
+import { defaultResolutionOf, isDraftTask, parseDraftRecord, sha256Hex } from "../../video/draft";
 import { buildFinalBody, checkDraftFile, checkFinalRequest } from "../../video/final";
 import { createVideoHandler } from "../../video/handler";
 import type { FakeJournal, TempFiles } from "../fixtures";
@@ -44,6 +38,15 @@ const FINAL_CLIP = new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112, 2]);
 const DRAFT_HASH = createHash("sha256").update(DRAFT_CLIP).digest("hex");
 const HOUR_MS = 60 * 60 * 1000;
 const DRAFT_INPUT_UNKNOWN = "ark:cost:draft-input-unknown";
+
+// source: live BytePlus intl 2026-12-07 (a draft from 2026-11-18 answered 404 ResourceNotFound)
+// unverified: the exact message text; the status and code are what ark sent.
+const DRAFT_NOT_FOUND = {
+  error: {
+    code: "ResourceNotFound",
+    message: `The specified task ${DRAFT_TASK_ID} is not found`
+  }
+};
 
 // source: BytePlus bill 2026-10-08 (a 4 s 1080p final: 341,880 tokens, billed at the video-in rate)
 const BILLED_FINAL_TASK = {
@@ -155,10 +158,6 @@ describe("draft helpers", () => {
     ).toMatchObject({ withVideoInput: undefined });
     expect(parseDraftRecord("{not json")).toBeUndefined();
     expect(parseDraftRecord('{"taskId":"cgt-1","model":"m"}')).toBeUndefined();
-  });
-
-  it("keeps a draft id valid for 7 days", () => {
-    expect(DRAFT_TTL_MS).toBe(604_800_000);
   });
 });
 
@@ -400,25 +399,28 @@ describe("submit a final from a draft", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("fails on a draft 7 days old, naming the expiry date, with no fetch (4)", async () => {
-    freezeClock(DRAFT_CREATED_MS + DRAFT_TTL_MS);
-    const fetchMock = stubFetch();
+  it("sends a draft of any age to ark: no local age check", async () => {
+    freezeClock(DRAFT_CREATED_MS + 30 * 24 * HOUR_MS);
+    const fetchMock = stubFetch(jsonResponse(200, { id: FINAL_TASK_ID }));
+    const handler = createVideoHandler(createTestCtx({ journal: journalWithDraft() }));
+
+    await expect(handler.submit(finalRequest(), {})).resolves.toEqual({ jobId: FINAL_TASK_ID });
+    expect(jsonBodyOf(callsOf(fetchMock)[0])).toMatchObject({
+      content: [{ type: "draft_task", draft_task: { id: DRAFT_TASK_ID } }]
+    });
+  });
+
+  it("fails terminally with 404 when ark has deleted the draft task", async () => {
+    freezeClock(DRAFT_CREATED_MS + 30 * 24 * HOUR_MS);
+    stubFetch(jsonResponse(404, DRAFT_NOT_FOUND));
     const handler = createVideoHandler(createTestCtx({ journal: journalWithDraft() }));
 
     const error = await rejectionOf(handler.submit(finalRequest(), {}));
 
     expect(error.message).toBe(
-      `[ai] ark draft ${DRAFT_TASK_ID} expired on 2026-10-07T09:10:42.000Z.\n  Bump params.generation on the draft item to render it again.`
+      `[ai] ark /contents/generations/tasks failed (404 ResourceNotFound): ${DRAFT_NOT_FOUND.error.message}.`
     );
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it("still takes a draft one second before it expires", async () => {
-    freezeClock(DRAFT_CREATED_MS + DRAFT_TTL_MS - 1000);
-    stubFetch(jsonResponse(200, { id: FINAL_TASK_ID }));
-    const handler = createVideoHandler(createTestCtx({ journal: journalWithDraft() }));
-
-    await expect(handler.submit(finalRequest(), {})).resolves.toEqual({ jobId: FINAL_TASK_ID });
+    expect(error).toMatchObject({ status: 404, code: "ResourceNotFound" });
   });
 
   it("fails before any fetch when the journal is closed", async () => {

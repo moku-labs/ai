@@ -135,7 +135,7 @@ export type ArkDraftRecord = {
   model: string;
   /** The seed ark used, when it sent one. The final reuses it on ark's side. */
   seed: number | undefined;
-  /** Task creation time, ms since the epoch. The draft id is valid 7 days from here. */
+  /** Task creation time, ms since the epoch. */
   createdAt: number;
   /**
    * Whether the draft's request had a reference video: ark bills the final at
@@ -174,7 +174,8 @@ export type ArkApi = {
   /**
    * Reads the record of a draft clip, by the clip's sha256, among this
    * instance's records: its region and API key. Sync, no network call, no log
-   * line. It does not check the 7-day age or the model: compare `createdAt`.
+   * line. It does not check the model or the age: ark decides whether a draft
+   * is still usable, with a 404 for a task it has deleted.
    * Never throws. Undefined when the API key is not set, the journal is still
    * closed before `app.start()`, there is no record, or the record is damaged.
    *
@@ -182,11 +183,11 @@ export type ArkApi = {
    * @returns The draft record, or undefined.
    * @example
    * ```ts
-   * // Before queuing a paid 1080p final, check its draft exists and is younger than 7 days.
+   * // Before queuing a paid 1080p final, check its draft has a record.
    * const hash = "a4e9a46edf66ce5a0c487357e86b32de8a2d61792b02e718c1c8a49a0d3a9277";
    * const record = app.ark.draftRecord(hash);
    * // => { taskId: "cgt-20260930171041-8mowm", model: "dreamina-seedance-2-5-260628", seed: 76282, createdAt: 1790759442000, withVideoInput: false }
-   * const isFresh = record !== undefined && Date.now() - record.createdAt < 7 * 24 * 60 * 60 * 1000;
+   * const hasDraft = record !== undefined;
    * ```
    */
   draftRecord(hash: string): ArkDraftRecord | undefined;

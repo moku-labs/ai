@@ -11,7 +11,7 @@ import type { ArkVideoModel } from "../models";
 import type { ArkContext, ArkDraftRecord, EstimateRequest } from "../types";
 import type { ArkContentItem } from "./body";
 import { isArkParameter, unknownParameterError } from "./body";
-import { DRAFT_TTL_MS, draftModelOf, FINAL_RESOLUTION, findDraft } from "./draft";
+import { draftModelOf, FINAL_RESOLUTION, findDraft } from "./draft";
 
 /**
  * A `params` key a final passes through to ark as given.
@@ -175,8 +175,8 @@ export function checkFinalRequest(model: ArkVideoModel, request: FinalShape): Ch
 
 /**
  * Finds the draft task of a final and checks it: the journal is open, the
- * draft clip has a record, it was made with the request's model, and it is
- * less than 7 days old.
+ * draft clip has a record, and it was made with the request's model. Its age
+ * is not checked here: ark answers 404 for a draft task it has deleted.
  *
  * @param ctx - Plugin context (config, env, journal).
  * @param model - The request's catalog row.
@@ -192,14 +192,6 @@ export function resolveDraft(ctx: ArkContext, model: ArkVideoModel, hash: string
   if (draft.model !== model.id) {
     throw new Error(
       `[ai] Draft ${draft.taskId} was made with ${draft.model}.\n  Set input.model to ${draft.model}.`
-    );
-  }
-
-  const expiresAt = draft.createdAt + DRAFT_TTL_MS;
-  if (Date.now() >= expiresAt) {
-    const on = new Date(expiresAt).toISOString();
-    throw new Error(
-      `[ai] ark draft ${draft.taskId} expired on ${on}.\n  Bump params.generation on the draft item to render it again.`
     );
   }
   return draft;
