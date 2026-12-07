@@ -528,6 +528,12 @@ one video by `$ref` or `$file`, a `factor` from 1 to 4 and the source length in 
 | `starlight-fast-2` | `topaz/upscale/video/generative` | `model: "Starlight Fast 2"`, `H264_output: true` | per second of source video |
 | `starlight-precise-2.6` | `topaz/upscale/video/generative` | `model: "Starlight Precise 2.6"`, `H264_output: true` | per second of source video |
 | `proteus` | `fal-ai/topaz/upscale/video` | `H264_output: true` | per second of source video |
+| `flashvsr-plus` | `fal-ai/flashvsr-plus` | `model: "base"`, `temporal_compression: 1`, `color_fix: true` | per megapixel of output; the table rate assumes 1080×1920 at 24 fps |
+
+`flashvsr-plus` is not Topaz: it gets no `H264_output` (it writes an X264 `.mp4` by default). `base` at
+`temporal_compression: 1` is the quality that matched Starlight Fast 2 on a test segment. `color_fix: true`
+keeps the colors of the source, so a FlashVSR+ segment matches the Starlight segments around it; without it
+the output runs warmer. fal passed this model on a segment every Topaz model refused for content policy.
 
 The body is `{ ...params, ...fixed, upscale_factor: factor, video_url }`. The fixed fields and `upscale_factor` win
 over `params`, so a build item cannot flip `H264_output` or the model; any other param (`target_fps`,
@@ -741,6 +747,7 @@ other tasks' keys carry the task:
 | `sfx:elevenlabs-sfx-v2` | 0.002 | per started second |
 | `sprite:birefnet` | 0.002 | per image, an estimate: fal bills $0.0008 per compute second and publishes no per-image figure |
 | `upscale:starlight-fast-2` / `upscale:starlight-precise-2.6` / `upscale:proteus` | 0.06 / 0.12 / 0.02 | per second of source video, the ≤1080p / 30 fps rate: fal bills more above it |
+| `upscale:flashvsr-plus` | 0.025 | per second of source video. fal bills $0.0005 per megapixel of output (width × height × frames) at `temporal_compression: 1`; 0.025 is exact for 1080×1920 at 24 fps only |
 | `call:fal-ai/sam-3/3d-body` / `call:fal-ai/sam-3/image` | 0.02 / 0.005 | per request |
 | `call:fal-ai/sam-3/video-rle` | 0.005 | per 16 frames of video |
 | `call:microsoft/moge-2` | 0.01 | per megapixel of the input image, rounded up |
@@ -810,7 +817,7 @@ app.fal.models("image")[0]; // => { id: "nano-banana-pro", price: { usd: 0.15, p
 app.fal.models("video")[0]; // => { id: "seedance-2.5", price: { usd: 0.473, per: "second" } }
 app.fal.models("sfx"); // => [{ id: "elevenlabs-sfx-v2", price: { usd: 0.002, per: "second" } }]
 app.fal.models("sprite"); // => [{ id: "birefnet", price: { usd: 0.002, per: "image" } }, { id: "none", price: { usd: 0, per: "image" } }]
-app.fal.models("upscale"); // => [{ id: "starlight-fast-2", price: { usd: 0.06, per: "second" } }, { id: "starlight-precise-2.6", price: { usd: 0.12, per: "second" } }, { id: "proteus", price: { usd: 0.02, per: "second" } }]
+app.fal.models("upscale"); // => [{ id: "starlight-fast-2", price: { usd: 0.06, per: "second" } }, { id: "starlight-precise-2.6", price: { usd: 0.12, per: "second" } }, { id: "proteus", price: { usd: 0.02, per: "second" } }, { id: "flashvsr-plus", price: { usd: 0.025, per: "second" } }]
 ```
 
 `info()` is unchanged: `configured` is true when `FAL_KEY` (or the configured variable) is set; `models` are the

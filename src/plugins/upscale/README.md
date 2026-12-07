@@ -179,7 +179,7 @@ re-exported from `types.ts`.
 ### Provider plugins (fal)
 
 Providers register an `UpscaleHandler` in their `onInit`; `("upscale", "fal")` ships in the package
-(Topaz models); the default stays `fal` through `defaultProvider`. A Layer-3 custom provider works
+(the Topaz models and FlashVSR+, see the fal README); the default stays `fal` through `defaultProvider`. A Layer-3 custom provider works
 the same way:
 
 ```ts

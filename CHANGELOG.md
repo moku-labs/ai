@@ -7,6 +7,13 @@ All notable changes to `@moku-labs/ai` are listed here. The format follows
 
 ### Added
 
+- **fal: upscale alias `flashvsr-plus`.** Posts to `fal-ai/flashvsr-plus` with the fixed fields
+  `model: "base"`, `temporal_compression: 1`, `color_fix: true` and `upscale_factor` from the request;
+  `params` (e.g. `enable_safety_checker: false`) still pass through, and no `H264_output` is sent. Priced
+  0.025 USD per second of source (row `upscale:flashvsr-plus`): fal bills $0.0005 per megapixel of output
+  at `temporal_compression: 1`, which is 0.025/s for 1080×1920 at 24 fps. On 2026-12-07 fal refused a
+  violent segment with every Topaz model (422 `content_policy_violation`) and passed it with this one,
+  at Starlight-level quality; `color_fix` keeps its colors in line with the Starlight segments around it.
 - **upscale: a new task, with the fal Topaz provider.** `task: upscale` takes one video and returns the
   same video upscaled: input `{ model, video, factor (1 to 4), seconds, params? }`, where `video` is a
   `$ref` or a `$file`. The new `upscale` plugin owns the contract (execute, or submit + poll) and the

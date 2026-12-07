@@ -18,7 +18,12 @@ const MICRO_DOLLARS = 1_000_000;
 export const upscalePrices: Readonly<Record<string, number>> = {
   "starlight-fast-2": 0.06,
   "starlight-precise-2.6": 0.12,
-  proteus: 0.02
+  proteus: 0.02,
+  // fal bills FlashVSR+ per megapixel of output (width × height × frames): $0.000125/MP at
+  // temporal_compression 4, so $0.0005/MP at the tc 1 the catalog sends. Exact only for a
+  // 1080×1920 output at 24 fps: 1080 × 1920 × 24 / 1e6 × 0.0005 ≈ 0.0249 → 0.025 per second.
+  // Other sizes or frame rates bill in proportion; override `upscale:flashvsr-plus` for them.
+  "flashvsr-plus": 0.025
 };
 
 /**
