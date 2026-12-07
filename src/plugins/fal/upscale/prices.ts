@@ -7,8 +7,9 @@ import { missingPriceError } from "../prices";
 const MICRO_DOLLARS = 1_000_000;
 
 /**
- * Bundled prices by alias, USD per second of source video, at the ≤1080p / 30 fps
- * output rate (fal bills more above it). Override with `upscale:<alias>` in `config.priceOverrides`.
+ * Bundled prices by alias, USD per second of source video. The Topaz rows assume the ≤1080p / 30 fps
+ * rate (fal bills more above it); `flashvsr-plus` assumes 1080×1920 at 24 fps (billed per megapixel).
+ * Override with `upscale:<alias>` in `config.priceOverrides`.
  *
  * @example
  * ```ts
