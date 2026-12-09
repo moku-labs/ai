@@ -23,7 +23,13 @@ export const imagePrices: Readonly<Record<string, number>> = {
   "seedream-4.5-edit": 0.04,
   "gpt-image-2.5": 0.05,
   // Not listed by fal: its high-quality token table interpolated to 2048x2048 (the largest 2K size).
-  "gpt-image-2.5@2K": 0.06
+  "gpt-image-2.5@2K": 0.06,
+  // fal 2.6 token table (2026-12-09): 1920x1072 high ≈ 0.039 of image output; refs and
+  // reasoning tokens come on top, so the 2.5 prices are kept as the upper bound. Flare = Sunburst.
+  "gpt-image-2.6": 0.05,
+  "gpt-image-2.6@2K": 0.06,
+  "gpt-image-2.6-flare": 0.05,
+  "gpt-image-2.6-flare@2K": 0.06
 };
 
 /**
@@ -36,8 +42,12 @@ const GPT_QUALITY_FACTORS: Readonly<Record<string, number>> = { xhigh: 1.78, max
 /** Micro-dollars per dollar: image prices are rounded to whole micro-dollars. */
 const MICRO_DOLLARS = 1_000_000;
 
-/** The alias whose price scales by `params.quality`. */
-const GPT_ALIAS = "gpt-image-2.5";
+/** The aliases whose price scales by `params.quality`: 2.6 keeps 2.5's ratios (fal table, 2026-12-09). */
+const GPT_ALIASES: ReadonlySet<string> = new Set([
+  "gpt-image-2.5",
+  "gpt-image-2.6",
+  "gpt-image-2.6-flare"
+]);
 
 /**
  * Price factor of `params.quality` for a model: {@link GPT_QUALITY_FACTORS}
@@ -53,7 +63,7 @@ const GPT_ALIAS = "gpt-image-2.5";
  */
 export function imageQualityFactor(alias: string, quality: string | undefined): number {
   // Own keys only: "constructor" or "__proto__" must not reach the prototype.
-  if (alias !== GPT_ALIAS || quality === undefined) return 1;
+  if (!GPT_ALIASES.has(alias) || quality === undefined) return 1;
   if (!Object.hasOwn(GPT_QUALITY_FACTORS, quality)) return 1;
   return GPT_QUALITY_FACTORS[quality] ?? 1;
 }

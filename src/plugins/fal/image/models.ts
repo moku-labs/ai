@@ -17,7 +17,9 @@ export type ImageAlias =
   | "nano-banana-pro"
   | "nano-banana-2.1"
   | "seedream-4.5-edit"
-  | "gpt-image-2.5";
+  | "gpt-image-2.5"
+  | "gpt-image-2.6"
+  | "gpt-image-2.6-flare";
 
 /**
  * Pixel size of an output image, as fal's `image_size` object.
@@ -188,6 +190,18 @@ const GPT_2K_SIZES: Readonly<Record<string, ImageSize>> = {
   "4:3": { width: 2048, height: 1536 }
 };
 
+/**
+ * GPT Image 2.6 output size by aspect at `1080` and without a resolution:
+ * 1080p class, sides a multiple of 16, so a 1080x1920 crop fits (fal schema, checked 2026-12-09).
+ */
+const GPT_26_1080_SIZES: Readonly<Record<string, ImageSize>> = {
+  "9:16": { width: 1088, height: 1920 },
+  "16:9": { width: 1920, height: 1088 },
+  "1:1": { width: 1088, height: 1088 },
+  "3:4": { width: 1440, height: 1920 },
+  "4:3": { width: 1920, height: 1440 }
+};
+
 /** Seedream's own size for `2K`: fal picks the 2K size of the aspect. */
 const SEEDREAM_2K_SIZE = "auto_2K";
 
@@ -213,8 +227,12 @@ const GPT_BACKGROUNDS: ReadonlySet<string> = new Set(["auto", "transparent", "op
 /** GPT Image output format for a transparent background when no known format is asked. */
 const TRANSPARENT_OUTPUT_FORMAT = "png";
 
-/** The one model whose body sends `background`. */
-const BACKGROUND_MODEL: ImageAlias = "gpt-image-2.5";
+/** The GPT Image models: their body sends `background`. */
+const BACKGROUND_MODELS: ReadonlySet<ImageAlias> = new Set<ImageAlias>([
+  "gpt-image-2.5",
+  "gpt-image-2.6",
+  "gpt-image-2.6-flare"
+]);
 
 /** GPT Image quality when `params.quality` is not one of {@link GPT_QUALITIES}. */
 const DEFAULT_GPT_QUALITY = "high";
@@ -346,11 +364,46 @@ function gptOutputFormat(input: ImageBodyInput): string {
  */
 function gptImageBody(input: ImageBodyInput): Record<string, unknown> {
   const sizes = input.resolution === "2K" ? GPT_2K_SIZES : PRESET_SIZES;
+  return gptBodyWithSize(input, sizes[input.aspect]);
+}
+
+/**
+ * GPT Image 2.6 body: as {@link gptImageBody}, but `1080` and no resolution
+ * send an explicit 1080p-class size instead of a preset name.
+ *
+ * @param input - Planned fields.
+ * @returns The mapped body.
+ * @example
+ * ```ts
+ * gptImage26Body({ prompt: "p", aspect: "9:16", resolution: "1080", imageUrls: [], quality: undefined, outputFormat: undefined, background: undefined }).image_size; // => { width: 1088, height: 1920 }
+ * ```
+ */
+function gptImage26Body(input: ImageBodyInput): Record<string, unknown> {
+  const sizes = input.resolution === "2K" ? GPT_2K_SIZES : GPT_26_1080_SIZES;
+  return gptBodyWithSize(input, sizes[input.aspect]);
+}
+
+/**
+ * The GPT Image body around a chosen `image_size`: known quality (else high),
+ * one image, the output format, a known background and the refs.
+ *
+ * @param input - Planned fields.
+ * @param imageSize - The size object or preset name.
+ * @returns The mapped body.
+ * @example
+ * ```ts
+ * gptBodyWithSize({ prompt: "p", aspect: "1:1", resolution: undefined, imageUrls: [], quality: "low", outputFormat: undefined, background: undefined }, "square_hd").quality; // => "low"
+ * ```
+ */
+function gptBodyWithSize(
+  input: ImageBodyInput,
+  imageSize: ImageSize | string | undefined
+): Record<string, unknown> {
   const hasKnownQuality = input.quality !== undefined && GPT_QUALITIES.has(input.quality);
   const quality = hasKnownQuality ? input.quality : DEFAULT_GPT_QUALITY;
   return {
     prompt: input.prompt,
-    image_size: sizes[input.aspect],
+    image_size: imageSize,
     quality,
     num_images: 1,
     output_format: gptOutputFormat(input),
@@ -407,6 +460,26 @@ export const imageModels: Readonly<Record<ImageAlias, ImageModel>> = {
     defaultResolution: undefined,
     sizeTables: { "2K": GPT_2K_SIZES, "1080": PRESET_SIZES },
     body: gptImageBody
+  },
+  "gpt-image-2.6": {
+    textEndpoint: "openai/gpt-image-2.6/sunburst/text-to-image",
+    editEndpoint: "openai/gpt-image-2.6/sunburst/edit",
+    maxRefs: 16,
+    aspects: Object.keys(GPT_26_1080_SIZES),
+    resolutions: SIZED_RESOLUTIONS,
+    defaultResolution: undefined,
+    sizeTables: { "2K": GPT_2K_SIZES, "1080": GPT_26_1080_SIZES },
+    body: gptImage26Body
+  },
+  "gpt-image-2.6-flare": {
+    textEndpoint: "openai/gpt-image-2.6/flare/text-to-image",
+    editEndpoint: "openai/gpt-image-2.6/flare/edit",
+    maxRefs: 16,
+    aspects: Object.keys(GPT_26_1080_SIZES),
+    resolutions: SIZED_RESOLUTIONS,
+    defaultResolution: undefined,
+    sizeTables: { "2K": GPT_2K_SIZES, "1080": GPT_26_1080_SIZES },
+    body: gptImage26Body
   }
 };
 
@@ -416,7 +489,7 @@ export const imageModels: Readonly<Record<ImageAlias, ImageModel>> = {
  * @returns Alias list.
  * @example
  * ```ts
- * imageAliases(); // => ["nano-banana-pro", "nano-banana-2.1", "seedream-4.5-edit", "gpt-image-2.5"]
+ * imageAliases(); // => ["nano-banana-pro", "nano-banana-2.1", "seedream-4.5-edit", "gpt-image-2.5", "gpt-image-2.6", "gpt-image-2.6-flare"]
  * ```
  */
 export function imageAliases(): ImageAlias[] {
@@ -516,7 +589,7 @@ export function checkImageAspect(
 
 /**
  * Refuses a transparent background in JPEG, which has no alpha channel. Only
- * {@link BACKGROUND_MODEL} sends `background`; other models pass.
+ * {@link BACKGROUND_MODELS} send `background`; other models pass.
  *
  * @param model - The resolved row.
  * @param background - `params.background`, if a string.
@@ -533,7 +606,7 @@ export function checkImageBackground(
   background: string | undefined,
   outputFormat: string | undefined
 ): void {
-  const sendsBackground = model.alias === BACKGROUND_MODEL;
+  const sendsBackground = BACKGROUND_MODELS.has(model.alias);
   const isTransparentJpeg = background === "transparent" && outputFormat === "jpeg";
   if (!sendsBackground || !isTransparentJpeg) return;
 
