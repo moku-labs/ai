@@ -17,6 +17,7 @@ const NANO = resolveImageModel("nano-banana-pro");
 const NANO_21 = resolveImageModel("nano-banana-2.1");
 const SEEDREAM = resolveImageModel("seedream-4.5-edit");
 const GPT = resolveImageModel("gpt-image-2.5");
+const GPT_26 = resolveImageModel("gpt-image-2.6");
 
 describe("catalog", () => {
   it("lists the aliases in catalog order", () => {
@@ -24,7 +25,8 @@ describe("catalog", () => {
       "nano-banana-pro",
       "nano-banana-2.1",
       "seedream-4.5-edit",
-      "gpt-image-2.5"
+      "gpt-image-2.5",
+      "gpt-image-2.6"
     ]);
   });
 
@@ -40,6 +42,12 @@ describe("catalog", () => {
       "gpt-image-2.5",
       "openai/gpt-image-2.5/sunburst/text-to-image",
       "openai/gpt-image-2.5/sunburst/edit",
+      16
+    ],
+    [
+      "gpt-image-2.6",
+      "openai/gpt-image-2.6/sunburst/text-to-image",
+      "openai/gpt-image-2.6/sunburst/edit",
       16
     ]
   ])("%s: text %s, edit %s, %d refs", (alias, textEndpoint, editEndpoint, maxRefs) => {
@@ -61,7 +69,7 @@ describe("catalog", () => {
     expect(caught).toMatchObject({
       status: 400,
       message:
-        '[ai] Unknown fal image model "dall-e".\n  Use one of: nano-banana-pro, nano-banana-2.1, seedream-4.5-edit, gpt-image-2.5.'
+        '[ai] Unknown fal image model "dall-e".\n  Use one of: nano-banana-pro, nano-banana-2.1, seedream-4.5-edit, gpt-image-2.5, gpt-image-2.6.'
     });
   });
 });
@@ -191,6 +199,31 @@ describe("body builders", () => {
   });
 
   it.each([
+    ["1080", "9:16", { width: 1088, height: 1920 }],
+    ["1080", "16:9", { width: 1920, height: 1088 }],
+    ["1080", "1:1", { width: 1088, height: 1088 }],
+    ["1080", "3:4", { width: 1440, height: 1920 }],
+    ["1080", "4:3", { width: 1920, height: 1440 }],
+    [undefined, "9:16", { width: 1088, height: 1920 }],
+    ["2K", "9:16", { width: 1152, height: 2048 }]
+  ])("gpt-image-2.6 at %s, %s → image_size %j", (resolution, aspect, imageSize) => {
+    expect(GPT_26.body({ ...input, resolution, aspect })).toEqual({
+      prompt: "p",
+      image_size: imageSize,
+      quality: "high",
+      num_images: 1,
+      output_format: "jpeg"
+    });
+  });
+
+  it("gpt-image-2.6 sends a transparent background as png, like 2.5", () => {
+    expect(GPT_26.body({ ...input, background: "transparent" })).toMatchObject({
+      background: "transparent",
+      output_format: "png"
+    });
+  });
+
+  it.each([
     ["auto", "auto"],
     ["low", "low"],
     ["medium", "medium"],
@@ -283,6 +316,12 @@ describe("checkImageBackground", () => {
     [undefined, "jpeg"]
   ])("accepts background %s with output_format %s on gpt-image", (background, outputFormat) => {
     expect(() => checkImageBackground(GPT, background, outputFormat)).not.toThrow();
+  });
+
+  it("refuses a transparent jpeg on gpt-image-2.6", () => {
+    expect(() => checkImageBackground(GPT_26, "transparent", "jpeg")).toThrow(
+      '[ai] fal image model "gpt-image-2.6" cannot write a transparent jpeg.'
+    );
   });
 
   it("ignores background on models that never send it", () => {
