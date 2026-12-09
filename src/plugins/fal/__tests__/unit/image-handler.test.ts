@@ -100,7 +100,7 @@ describe("estimate", () => {
 
   it.each([
     ["gpt-image-2.6", undefined, 0.089],
-    ["gpt-image-2.6-flare", "2K", 0.1068]
+    ["gpt-image-2.6", "2K", 0.1068]
   ])("prices %s at %s and quality xhigh with the GPT factor", (model, resolution, usd) => {
     const params =
       resolution === undefined ? { quality: "xhigh" } : { quality: "xhigh", resolution };
@@ -356,16 +356,13 @@ describe("submit", () => {
     });
   });
 
-  it("queues gpt-image-2.6-flare without refs on Flare text-to-image", async () => {
+  it("queues gpt-image-2.6 without refs on Sunburst text-to-image", async () => {
     const fetchMock = stubFetch(submitResponse("req-27"));
 
-    await createImageHandler(createTestCtx()).submit(
-      { prompt: "p", model: "gpt-image-2.6-flare" },
-      {}
-    );
+    await createImageHandler(createTestCtx()).submit({ prompt: "p", model: "gpt-image-2.6" }, {});
 
     expect(callsOf(fetchMock)[0]?.url).toBe(
-      "https://queue.fal.run/openai/gpt-image-2.6/flare/text-to-image"
+      "https://queue.fal.run/openai/gpt-image-2.6/sunburst/text-to-image"
     );
   });
 

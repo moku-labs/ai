@@ -25,11 +25,9 @@ export const imagePrices: Readonly<Record<string, number>> = {
   // Not listed by fal: its high-quality token table interpolated to 2048x2048 (the largest 2K size).
   "gpt-image-2.5@2K": 0.06,
   // fal 2.6 token table (2026-12-09): 1920x1072 high ≈ 0.039 of image output; refs and
-  // reasoning tokens come on top, so the 2.5 prices are kept as the upper bound. Flare = Sunburst.
+  // reasoning tokens come on top, so the 2.5 prices are kept as the upper bound.
   "gpt-image-2.6": 0.05,
-  "gpt-image-2.6@2K": 0.06,
-  "gpt-image-2.6-flare": 0.05,
-  "gpt-image-2.6-flare@2K": 0.06
+  "gpt-image-2.6@2K": 0.06
 };
 
 /**
@@ -43,11 +41,7 @@ const GPT_QUALITY_FACTORS: Readonly<Record<string, number>> = { xhigh: 1.78, max
 const MICRO_DOLLARS = 1_000_000;
 
 /** The aliases whose price scales by `params.quality`: 2.6 keeps 2.5's ratios (fal table, 2026-12-09). */
-const GPT_ALIASES: ReadonlySet<string> = new Set([
-  "gpt-image-2.5",
-  "gpt-image-2.6",
-  "gpt-image-2.6-flare"
-]);
+const GPT_ALIASES: ReadonlySet<string> = new Set(["gpt-image-2.5", "gpt-image-2.6"]);
 
 /**
  * Price factor of `params.quality` for a model: {@link GPT_QUALITY_FACTORS}

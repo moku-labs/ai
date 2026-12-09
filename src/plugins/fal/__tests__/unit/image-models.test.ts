@@ -26,8 +26,7 @@ describe("catalog", () => {
       "nano-banana-2.1",
       "seedream-4.5-edit",
       "gpt-image-2.5",
-      "gpt-image-2.6",
-      "gpt-image-2.6-flare"
+      "gpt-image-2.6"
     ]);
   });
 
@@ -50,12 +49,6 @@ describe("catalog", () => {
       "openai/gpt-image-2.6/sunburst/text-to-image",
       "openai/gpt-image-2.6/sunburst/edit",
       16
-    ],
-    [
-      "gpt-image-2.6-flare",
-      "openai/gpt-image-2.6/flare/text-to-image",
-      "openai/gpt-image-2.6/flare/edit",
-      16
     ]
   ])("%s: text %s, edit %s, %d refs", (alias, textEndpoint, editEndpoint, maxRefs) => {
     const model = resolveImageModel(alias);
@@ -76,7 +69,7 @@ describe("catalog", () => {
     expect(caught).toMatchObject({
       status: 400,
       message:
-        '[ai] Unknown fal image model "dall-e".\n  Use one of: nano-banana-pro, nano-banana-2.1, seedream-4.5-edit, gpt-image-2.5, gpt-image-2.6, gpt-image-2.6-flare.'
+        '[ai] Unknown fal image model "dall-e".\n  Use one of: nano-banana-pro, nano-banana-2.1, seedream-4.5-edit, gpt-image-2.5, gpt-image-2.6.'
     });
   });
 });
@@ -325,9 +318,9 @@ describe("checkImageBackground", () => {
     expect(() => checkImageBackground(GPT, background, outputFormat)).not.toThrow();
   });
 
-  it.each(["gpt-image-2.6", "gpt-image-2.6-flare"])("refuses a transparent jpeg on %s", alias => {
-    expect(() => checkImageBackground(resolveImageModel(alias), "transparent", "jpeg")).toThrow(
-      `[ai] fal image model "${alias}" cannot write a transparent jpeg.`
+  it("refuses a transparent jpeg on gpt-image-2.6", () => {
+    expect(() => checkImageBackground(GPT_26, "transparent", "jpeg")).toThrow(
+      '[ai] fal image model "gpt-image-2.6" cannot write a transparent jpeg.'
     );
   });
 

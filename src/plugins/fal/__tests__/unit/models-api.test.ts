@@ -53,14 +53,13 @@ describe("createFalApi().models()", () => {
     ]);
   });
 
-  it("lists the six image models at their default resolution", () => {
+  it("lists the five image models at their default resolution", () => {
     expect(createFalApi(createTestCtx()).models("image")).toEqual([
       { id: "nano-banana-pro", price: { usd: 0.15, per: "image" } },
       { id: "nano-banana-2.1", price: { usd: 0.15, per: "image" } },
       { id: "seedream-4.5-edit", price: { usd: 0.04, per: "image" } },
       { id: "gpt-image-2.5", price: { usd: 0.05, per: "image" } },
-      { id: "gpt-image-2.6", price: { usd: 0.05, per: "image" } },
-      { id: "gpt-image-2.6-flare", price: { usd: 0.05, per: "image" } }
+      { id: "gpt-image-2.6", price: { usd: 0.05, per: "image" } }
     ]);
   });
 

@@ -266,9 +266,8 @@ Seedance 2.5 and 2.0 Mini 1080p have no bundled price. Add `seedance-2.5@1080p` 
 | `seedream-4.5-edit` | `fal-ai/bytedance/seedream/v4.5/text-to-image` | `fal-ai/bytedance/seedream/v4.5/edit` | 10 | `2K` → `image_size: "auto_2K"`; `1080` → preset name; `1K` / `4K` ignored | `9:16 16:9 1:1 3:4 4:3` |
 | `gpt-image-2.5` (default) | `openai/gpt-image-2.5/sunburst/text-to-image` | `openai/gpt-image-2.5/sunburst/edit` | 16 | `2K` → 2K size; `1080` or none → preset name; `1K` / `4K` ignored | `9:16 16:9 1:1 3:4 4:3` |
 | `gpt-image-2.6` | `openai/gpt-image-2.6/sunburst/text-to-image` | `openai/gpt-image-2.6/sunburst/edit` | 16 | `2K` → 2K size; `1080` or none → 1080 size; `1K` / `4K` ignored | `9:16 16:9 1:1 3:4 4:3` |
-| `gpt-image-2.6-flare` | `openai/gpt-image-2.6/flare/text-to-image` | `openai/gpt-image-2.6/flare/edit` | 16 | as `gpt-image-2.6` | `9:16 16:9 1:1 3:4 4:3` |
 
-GPT Image 2.6 has the 2.5 body. Sunburst keeps details steadier across edits; Flare is faster. fal's
+GPT Image 2.6 (Sunburst) has the 2.5 body. fal's
 `reasoning_effort` (`low` / `medium` / `high`, fal default `high`) passes through `params` as it is.
 
 Nano Banana 2.1 takes fal's other inputs as pass-through `params`: `thinking_level` (`minimal` / `medium` /
@@ -747,7 +746,6 @@ other tasks' keys carry the task:
 | `image:gpt-image-2.5` | 0.05 | per image |
 | `image:gpt-image-2.5@2K` | 0.06 | per image, estimated from fal's high-quality size table |
 | `image:gpt-image-2.6` / `@2K` | 0.05 / 0.06 | per image, 2.5's prices as an upper bound: fal bills 2.6 in tokens, 1920×1072 high ≈ 0.039 of image output |
-| `image:gpt-image-2.6-flare` / `@2K` | 0.05 / 0.06 | per image, same tokens as Sunburst |
 | `music:elevenlabs-music-v2.5` | 0.60 | per started minute |
 | `music:stable-audio-2.5` | 0.20 | per generation |
 | `llm:<id>#in` / `llm:<id>#out` | the prompt-gen table | per M tokens |

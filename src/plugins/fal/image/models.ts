@@ -18,8 +18,7 @@ export type ImageAlias =
   | "nano-banana-2.1"
   | "seedream-4.5-edit"
   | "gpt-image-2.5"
-  | "gpt-image-2.6"
-  | "gpt-image-2.6-flare";
+  | "gpt-image-2.6";
 
 /**
  * Pixel size of an output image, as fal's `image_size` object.
@@ -230,8 +229,7 @@ const TRANSPARENT_OUTPUT_FORMAT = "png";
 /** The GPT Image models: their body sends `background`. */
 const BACKGROUND_MODELS: ReadonlySet<ImageAlias> = new Set<ImageAlias>([
   "gpt-image-2.5",
-  "gpt-image-2.6",
-  "gpt-image-2.6-flare"
+  "gpt-image-2.6"
 ]);
 
 /** GPT Image quality when `params.quality` is not one of {@link GPT_QUALITIES}. */
@@ -470,16 +468,6 @@ export const imageModels: Readonly<Record<ImageAlias, ImageModel>> = {
     defaultResolution: undefined,
     sizeTables: { "2K": GPT_2K_SIZES, "1080": GPT_26_1080_SIZES },
     body: gptImage26Body
-  },
-  "gpt-image-2.6-flare": {
-    textEndpoint: "openai/gpt-image-2.6/flare/text-to-image",
-    editEndpoint: "openai/gpt-image-2.6/flare/edit",
-    maxRefs: 16,
-    aspects: Object.keys(GPT_26_1080_SIZES),
-    resolutions: SIZED_RESOLUTIONS,
-    defaultResolution: undefined,
-    sizeTables: { "2K": GPT_2K_SIZES, "1080": GPT_26_1080_SIZES },
-    body: gptImage26Body
   }
 };
 
@@ -489,7 +477,7 @@ export const imageModels: Readonly<Record<ImageAlias, ImageModel>> = {
  * @returns Alias list.
  * @example
  * ```ts
- * imageAliases(); // => ["nano-banana-pro", "nano-banana-2.1", "seedream-4.5-edit", "gpt-image-2.5", "gpt-image-2.6", "gpt-image-2.6-flare"]
+ * imageAliases(); // => ["nano-banana-pro", "nano-banana-2.1", "seedream-4.5-edit", "gpt-image-2.5", "gpt-image-2.6"]
  * ```
  */
 export function imageAliases(): ImageAlias[] {
