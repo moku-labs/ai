@@ -265,6 +265,11 @@ Seedance 2.5 and 2.0 Mini 1080p have no bundled price. Add `seedance-2.5@1080p` 
 | `nano-banana-2.1` | `fal-ai/nano-banana-2.1` | `fal-ai/nano-banana-2.1/edit` | 14 | native `1K` / `2K` / `4K`, default `1K`; `1080` → `1K` | Pro's, plus `4:1 1:4 8:1 1:8` |
 | `seedream-4.5-edit` | `fal-ai/bytedance/seedream/v4.5/text-to-image` | `fal-ai/bytedance/seedream/v4.5/edit` | 10 | `2K` → `image_size: "auto_2K"`; `1080` → preset name; `1K` / `4K` ignored | `9:16 16:9 1:1 3:4 4:3` |
 | `gpt-image-2.5` (default) | `openai/gpt-image-2.5/sunburst/text-to-image` | `openai/gpt-image-2.5/sunburst/edit` | 16 | `2K` → 2K size; `1080` or none → preset name; `1K` / `4K` ignored | `9:16 16:9 1:1 3:4 4:3` |
+| `gpt-image-2.6` | `openai/gpt-image-2.6/sunburst/text-to-image` | `openai/gpt-image-2.6/sunburst/edit` | 16 | `2K` → 2K size; `1080` or none → 1080 size; `1K` / `4K` ignored | `9:16 16:9 1:1 3:4 4:3` |
+| `gpt-image-2.6-flare` | `openai/gpt-image-2.6/flare/text-to-image` | `openai/gpt-image-2.6/flare/edit` | 16 | as `gpt-image-2.6` | `9:16 16:9 1:1 3:4 4:3` |
+
+GPT Image 2.6 has the 2.5 body. Sunburst keeps details steadier across edits; Flare is faster. fal's
+`reasoning_effort` (`low` / `medium` / `high`, fal default `high`) passes through `params` as it is.
 
 Nano Banana 2.1 takes fal's other inputs as pass-through `params`: `thinking_level` (`minimal` / `medium` /
 `high`), `safety_tolerance` (`"1"`–`"6"`), `seed`, `system_prompt`. Unset, fal uses its own defaults.
@@ -272,13 +277,13 @@ Nano Banana 2.1 takes fal's other inputs as pass-through `params`: `thinking_lev
 `params.resolution` must be `1K`, `2K`, `4K` or `1080`; any other value is a terminal error. `aspect` defaults to
 `9:16` and is checked against the size table of the resolution, when there is one.
 
-| Aspect | Seedream default size | Seedream / GPT `1080` preset | GPT `2K` size |
-| --- | --- | --- | --- |
-| 9:16 | 1440×2560 | `portrait_16_9` | 1152×2048 |
-| 16:9 | 2560×1440 | `landscape_16_9` | 2048×1152 |
-| 1:1 | 1920×1920 | `square_hd` | 2048×2048 |
-| 3:4 | 1920×2560 | `portrait_4_3` | 1536×2048 |
-| 4:3 | 2560×1920 | `landscape_4_3` | 2048×1536 |
+| Aspect | Seedream default size | Seedream / GPT 2.5 `1080` preset | GPT 2.6 `1080` size | GPT `2K` size |
+| --- | --- | --- | --- | --- |
+| 9:16 | 1440×2560 | `portrait_16_9` | 1088×1920 | 1152×2048 |
+| 16:9 | 2560×1440 | `landscape_16_9` | 1920×1088 | 2048×1152 |
+| 1:1 | 1920×1920 | `square_hd` | 1088×1088 | 2048×2048 |
+| 3:4 | 1920×2560 | `portrait_4_3` | 1440×1920 | 1536×2048 |
+| 4:3 | 2560×1920 | `landscape_4_3` | 1920×1440 | 2048×1536 |
 
 Bodies: nano `{ prompt, aspect_ratio, resolution, num_images: 1, output_format: "png", enable_web_search: false, sync_mode: false, image_urls? }`;
 seedream `{ prompt, image_size, num_images: 1, max_images: 1, sync_mode: false, image_urls? }`;
@@ -741,6 +746,8 @@ other tasks' keys carry the task:
 | `image:seedream-4.5-edit` | 0.04 | per image |
 | `image:gpt-image-2.5` | 0.05 | per image |
 | `image:gpt-image-2.5@2K` | 0.06 | per image, estimated from fal's high-quality size table |
+| `image:gpt-image-2.6` / `@2K` | 0.05 / 0.06 | per image, 2.5's prices as an upper bound: fal bills 2.6 in tokens, 1920×1072 high ≈ 0.039 of image output |
+| `image:gpt-image-2.6-flare` / `@2K` | 0.05 / 0.06 | per image, same tokens as Sunburst |
 | `music:elevenlabs-music-v2.5` | 0.60 | per started minute |
 | `music:stable-audio-2.5` | 0.20 | per generation |
 | `llm:<id>#in` / `llm:<id>#out` | the prompt-gen table | per M tokens |

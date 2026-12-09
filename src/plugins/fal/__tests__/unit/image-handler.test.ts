@@ -98,6 +98,17 @@ describe("estimate", () => {
     });
   });
 
+  it.each([
+    ["gpt-image-2.6", undefined, 0.089],
+    ["gpt-image-2.6-flare", "2K", 0.1068]
+  ])("prices %s at %s and quality xhigh with the GPT factor", (model, resolution, usd) => {
+    const params =
+      resolution === undefined ? { quality: "xhigh" } : { quality: "xhigh", resolution };
+    expect(createImageHandler(createTestCtx()).estimate({ prompt: "p", model, params })).toEqual({
+      usd
+    });
+  });
+
   it("keeps other models at their price whatever the quality", () => {
     const handler = createImageHandler(createTestCtx());
 
@@ -319,6 +330,43 @@ describe("submit", () => {
       thinking_level: "high",
       image_urls: [storageUrlOf(face)]
     });
+  });
+
+  it("queues gpt-image-2.6 refs on Sunburst edit at 1088x1920, reasoning_effort passed through", async () => {
+    const fetchMock = stubStorageFetch(submitResponse("req-26"));
+    const request: ImageRequest = {
+      prompt: "p",
+      model: "gpt-image-2.6",
+      refs: [face, plate],
+      params: { resolution: "1080", reasoning_effort: "low" }
+    };
+
+    await createImageHandler(createTestCtx()).submit(request, {});
+
+    const post = callsOf(fetchMock).find(call => call.url.startsWith("https://queue.fal.run/"));
+    expect(post?.url).toBe("https://queue.fal.run/openai/gpt-image-2.6/sunburst/edit");
+    expect(jsonBodyOf(post)).toEqual({
+      reasoning_effort: "low",
+      prompt: "p",
+      image_size: { width: 1088, height: 1920 },
+      quality: "high",
+      num_images: 1,
+      output_format: "jpeg",
+      image_urls: [storageUrlOf(face), storageUrlOf(plate)]
+    });
+  });
+
+  it("queues gpt-image-2.6-flare without refs on Flare text-to-image", async () => {
+    const fetchMock = stubFetch(submitResponse("req-27"));
+
+    await createImageHandler(createTestCtx()).submit(
+      { prompt: "p", model: "gpt-image-2.6-flare" },
+      {}
+    );
+
+    expect(callsOf(fetchMock)[0]?.url).toBe(
+      "https://queue.fal.run/openai/gpt-image-2.6/flare/text-to-image"
+    );
   });
 
   it("stops before the queue POST when the caller aborts during the uploads", async () => {

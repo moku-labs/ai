@@ -2079,9 +2079,11 @@ seven tasks.
   veo-3.1-fast, vidu-q3, vidu-q3-ref, gemini-omni-1.1-flash,
   gemini-omni-1.1-flash-ref, gemini-omni-1.2-flash-ref. USD per second.
 - image: estimate + execute + submit + poll over the queue. Aliases nano-banana-pro,
-  seedream-4.5-edit, gpt-image-2.5 (default: imageDefaultModel). A request with refs
+  seedream-4.5-edit, gpt-image-2.5 (default: imageDefaultModel), gpt-image-2.6 (Sunburst),
+  gpt-image-2.6-flare. A request with refs
   goes to the edit endpoint. params.resolution 1K / 2K / 4K / 1080; params.quality (gpt).
-  gpt-image-2.5 only: params.background "auto" | "transparent" | "opaque" (other values
+  gpt-image-2.6 has the 2.5 body; 1080 or none → explicit size (9:16 → 1088x1920);
+  params.reasoning_effort passes through. gpt-image-2.5 and 2.6 only: params.background "auto" | "transparent" | "opaque" (other values
   are not sent). transparent with no known params.output_format (jpeg, png, webp) → png;
   transparent + output_format "jpeg" → TerminalProviderError 400 before the key is read
   or any ref is uploaded. Without background the default output_format stays jpeg.
@@ -2121,7 +2123,7 @@ Video keys are unprefixed (`<alias>`, `<alias>@<resolution>`, `<alias>+audio`,
 or per generation), `sfx:<alias>` (USD per started second), `sprite:<alias>` (USD per
 image), `llm:<id>#in` / `llm:<id>#out` (USD per M tokens). Bundled:
 image:nano-banana-pro@1K/@2K/@4K 0.15/0.15/0.30, image:seedream-4.5-edit 0.04,
-image:gpt-image-2.5 0.05, image:gpt-image-2.5@2K 0.06, music:elevenlabs-music-v2.5 0.60, music:stable-audio-2.5 0.20,
+image:gpt-image-2.5 0.05, image:gpt-image-2.5@2K 0.06, image:gpt-image-2.6 0.05, image:gpt-image-2.6@2K 0.06, image:gpt-image-2.6-flare 0.05, image:gpt-image-2.6-flare@2K 0.06, music:elevenlabs-music-v2.5 0.60, music:stable-audio-2.5 0.20,
 sfx:elevenlabs-sfx-v2 0.002, sprite:birefnet 0.002.
 
 Types (src/plugins/fal/types.ts; `Fal.*` namespace):
