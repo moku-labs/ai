@@ -44,6 +44,30 @@ describe("createImageHandler", () => {
     });
   });
 
+  describe("markup and mask", () => {
+    const FILE = { path: "fix/F04.png", mimeType: "image/png", hash: "sha256:ab12" };
+    const REFUSED =
+      '[ai] codex image does not take input.markup or input.mask.\n  Use provider "fal" with model "gpt-image-2.6".';
+
+    it("estimate() throws the pinned error when the request has markup", () => {
+      const handler = createImageHandler(createTestCtx());
+
+      expect(() => handler.estimate({ prompt: "p", markup: FILE })).toThrow(REFUSED);
+      expect(() => handler.estimate({ prompt: "p", markup: FILE })).toThrow(TerminalProviderError);
+    });
+
+    it("execute() throws for a mask before creating the work dir or spawning codex", async () => {
+      const bin = writeFakeCodex(root, WRITE_OUTPUT_PNG);
+      const ctx = createTestCtx({ config: { bin, workDir } });
+
+      await expect(
+        createImageHandler(ctx).execute({ prompt: "p", mask: FILE }, {})
+      ).rejects.toThrow(REFUSED);
+      expect(existsSync(workDir)).toBe(false);
+      expect(existsSync(path.join(root, "args.txt"))).toBe(false);
+    });
+  });
+
   describe("execute() — success", () => {
     it("returns the output.png bytes, mime, price and meta, and logs without the prompt", async () => {
       const bin = writeFakeCodex(root, WRITE_OUTPUT_PNG);

@@ -43,6 +43,8 @@ const SEEDREAM = resolveArkImageModel(undefined, "intl");
 const JPEG = jpegHeader(1440, 2560);
 const TOO_MANY_REFS =
   '[ai] ark image model "seedream-5-0-lite-260128" takes at most 14 reference images, got 15.\n  Remove refs from input.refs.';
+const NO_MARKUP_MASK =
+  '[ai] ark image does not take input.markup or input.mask.\n  Use provider "fal" with model "gpt-image-2.6".';
 
 let temp: TempFiles;
 let face: ImageFile;
@@ -256,6 +258,13 @@ describe("image handler: estimate", () => {
     expect(() => handler.estimate(request({ refs: refsOf(15) }))).toThrow(TOO_MANY_REFS);
   });
 
+  it("refuses input.markup, which ark would silently drop", () => {
+    const handler = createImageHandler(createTestCtx());
+    expect(() => handler.estimate(request({ refs: [face], markup: sketch }))).toThrow(
+      NO_MARKUP_MASK
+    );
+  });
+
   it("prices image-to-image like text-to-image: one image", () => {
     const handler = createImageHandler(createTestCtx());
     expect(handler.estimate(request({ refs: refsOf(2) }))).toEqual({ usd: 0.035 });
@@ -397,6 +406,17 @@ describe("image handler: execute", () => {
       expect(error.message).toContain(message);
       expect(fetchMock).not.toHaveBeenCalled();
     }
+  });
+
+  it("refuses input.mask before any fetch", async () => {
+    const fetchMock = stubFetch();
+
+    const error = await rejectionOf(
+      createImageHandler(createTestCtx()).execute(request({ refs: [face], mask: sketch }), {})
+    );
+
+    expect(error.message).toBe(NO_MARKUP_MASK);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("maps the live 400 size error to terminal with ark's code and message", async () => {

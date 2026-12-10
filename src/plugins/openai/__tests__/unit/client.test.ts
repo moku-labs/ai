@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import {
   APIConnectionError,
   APIConnectionTimeoutError,
@@ -5,17 +8,20 @@ import {
   APIUserAbortError,
   RateLimitError
 } from "openai";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { PromptGenUnavailableError } from "../../../promptGen/contract";
 import {
   classifyOpenaiError,
+  createOpenaiClient,
   getOpenaiClient,
   missingApiKeyError,
   redactedFailureOf,
   requestChatCompletion,
+  requestImage,
   requestResponse,
   requestSpeech,
-  toOpenaiCallOptions
+  toOpenaiCallOptions,
+  toUploadable
 } from "../../client";
 import { FlaggedProviderError, RetryableProviderError, TerminalProviderError } from "../../errors";
 import { createFakeOpenaiClient, createFakeOpenaiContext } from "./fixtures";
@@ -318,6 +324,78 @@ describe("openai unit: client", () => {
       controller.abort();
 
       await expect(requestResponse(ctx, body, controller.signal)).rejects.toBe(abortError);
+    });
+  });
+
+  describe("requestImage", () => {
+    it("rethrows the original error unchanged when the caller's signal aborted", async () => {
+      const abortError = new APIUserAbortError();
+      const { client } = createFakeOpenaiClient({
+        imageImpl: async () => {
+          throw abortError;
+        }
+      });
+      const ctx = createFakeOpenaiContext({ state: { client } });
+      const controller = new AbortController();
+      controller.abort();
+      const body = {
+        model: "m",
+        prompt: "p",
+        size: "s",
+        n: 1 as const,
+        quality: "medium" as const
+      };
+
+      await expect(
+        requestImage(ctx, { endpoint: "generations", body }, controller.signal)
+      ).rejects.toBe(abortError);
+    });
+  });
+
+  describe("images.edit over the real SDK client", () => {
+    let directory = "";
+
+    afterEach(() => {
+      vi.unstubAllGlobals();
+      if (directory !== "") rmSync(directory, { recursive: true, force: true });
+    });
+
+    it("posts every ref as an image[] part, the markup and complexity as parts of their own", async () => {
+      directory = mkdtempSync(path.join(tmpdir(), "moku-openai-client-"));
+      const write = (name: string) => {
+        const file = path.join(directory, name);
+        writeFileSync(file, `bytes-of-${name}`);
+        return { path: file, mimeType: "image/png" };
+      };
+      let posted: FormData | undefined;
+      vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
+        if (String(input).includes("/images/edits") && init?.body instanceof FormData) {
+          posted = init.body;
+        }
+        return Response.json({ data: [{ b64_json: "AQID" }] });
+      });
+      const client = createOpenaiClient({ apiKey: "sk-test", timeoutMs: 1000 });
+      const face = await toUploadable(write("face.png"));
+      const plate = await toUploadable(write("plate.png"));
+      const markup = await toUploadable(write("fix.markup.png"));
+
+      await client.images.edit({
+        model: "gpt-image-2.6-sunburst",
+        prompt: "p",
+        size: "1088x1920",
+        n: 1,
+        quality: "medium",
+        complexity: "high",
+        image: [face, plate],
+        markup
+      });
+
+      const images = posted?.getAll("image[]") as File[];
+      expect(images.map(file => file.name)).toEqual(["face.png", "plate.png"]);
+      expect(images.map(file => file.type)).toEqual(["image/png", "image/png"]);
+      expect(await images[0]?.text()).toBe("bytes-of-face.png");
+      expect((posted?.get("markup") as File).name).toBe("fix.markup.png");
+      expect(posted?.get("complexity")).toBe("high");
     });
   });
 

@@ -56,6 +56,8 @@ type-import it via `import type { ImageHandler } from "../image/contract"`.
 | `model` | `string` | no | Provider-scoped model id. |
 | `aspect` | `string` | no | Aspect ratio, e.g. `"9:16"`. Providers default to `"9:16"`. |
 | `refs` | `ImageFile[]` | no | Reference images (character sheet, location plate, earlier keyframe). |
+| `markup` | `ImageFile` | no | Transparent PNG overlay, same size as `refs[0]`, guides its edit. fal `gpt-image-2.6` and `openai`. |
+| `mask` | `ImageFile` | no | Mask, same size as `refs[0]`: white is edited, black is kept. fal `gpt-image-2.5`, `gpt-image-2.6` and `nano-banana-3`. |
 | `params` | `Record<string, unknown>` | no | Pass-through provider params. |
 
 ### `ImageResult`
@@ -112,7 +114,7 @@ Delegates to the resolved handler's `estimate()`. Same provider resolution and s
 
 ### `providers(): string[]`
 
-Registered image providers, in registration order. Delegates to `registry.providers("image")`.
+Registered image providers, normal providers in registration order, then the `default: false` ones (first = task default). Delegates to `registry.providers("image")`.
 `config.defaultProvider` does not change the order.
 
 ## Events
@@ -134,7 +136,7 @@ const { image, costUsd } = await app.image.generate({
 await Bun.write("patisserie.png", image);
 
 app.image.estimate({ prompt: "a patisserie at night" }, { provider: "fal" });
-app.image.providers(); // => ["codex", "fal", "ark"]
+app.image.providers(); // => ["codex", "fal", "ark", "openai"]
 
 await app.stop();
 ```

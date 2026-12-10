@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
+  bundledImagePrices,
   bundledPrices,
   cacheAwareCostUsd,
   estimateChatCostUsd,
+  estimateImageUsd,
   estimateTokenCount,
   estimateTtsCostUsd,
-  getPrices
+  getImagePrices,
+  getPrices,
+  imageCostUsd
 } from "../../prices";
 import { createFakeOpenaiContext } from "./fixtures";
 
@@ -111,6 +115,63 @@ describe("openai unit: prices", () => {
       const entry = { inputPerM: 2, cachedInputPerM: 0.5, cacheWritePerM: 3 };
 
       expect(cacheAwareCostUsd(entry, tokens, standard)).toBeCloseTo(2 + 0.5 + 3 + 3, 9);
+    });
+  });
+
+  describe("imageCostUsd", () => {
+    const price = bundledImagePrices["gpt-image-2.6-sunburst"];
+
+    it("prices the usage of research2 row F17 (D-low) at 0.055862", () => {
+      const usd = imageCostUsd(price, {
+        input_tokens_details: { text_tokens: 338, image_tokens: 3044 },
+        output_tokens: 994,
+        output_tokens_details: { image_tokens: 994 }
+      });
+
+      expect(usd).toBeCloseTo(0.055_862, 9);
+    });
+
+    it("prices all output tokens as image tokens when the answer has no output details", () => {
+      expect(imageCostUsd(price, { output_tokens: 1000 })).toBeCloseTo(0.03, 9);
+    });
+
+    it("prices the text part of the output at the text-out rate", () => {
+      const usd = imageCostUsd(price, {
+        output_tokens: 1000,
+        output_tokens_details: { text_tokens: 100, image_tokens: 900 }
+      });
+
+      expect(usd).toBeCloseTo((100 * 10 + 900 * 30) / 1_000_000, 9);
+    });
+  });
+
+  describe("estimateImageUsd and getImagePrices", () => {
+    it("replaces the whole per-quality estimate with an override", () => {
+      const estimateUsd = { low: 0.2, medium: 0.2, high: 0.4, auto: 0.4 };
+      const ctx = createFakeOpenaiContext({
+        config: { imagePriceOverrides: { "gpt-image-2.6-sunburst": { estimateUsd } } }
+      });
+
+      expect(estimateImageUsd(ctx, "gpt-image-2.6-sunburst", "medium")).toBe(0.2);
+    });
+
+    it("merges an override field by field, keeping the other rates", () => {
+      const ctx = createFakeOpenaiContext({
+        config: { imagePriceOverrides: { "gpt-image-2.6-sunburst": { imageOutPerM: 60 } } }
+      });
+
+      expect(getImagePrices(ctx)["gpt-image-2.6-sunburst"]).toEqual({
+        ...bundledImagePrices["gpt-image-2.6-sunburst"],
+        imageOutPerM: 60
+      });
+    });
+
+    it("refuses a model with no price row instead of pricing it NaN", () => {
+      const ctx = createFakeOpenaiContext();
+
+      expect(() => estimateImageUsd(ctx, "gpt-image-9", "medium")).toThrow(
+        '[ai] openai image model "gpt-image-9" has no price.\n  Add its row to bundledImagePrices.'
+      );
     });
   });
 });

@@ -33,7 +33,8 @@ register in their own `onInit`. This constraint must survive every future refact
 ## Configuration
 
 None. The plugin takes no config options; its state is an empty
-`Map<string, Map<string, unknown>>` created by `createState`.
+`Map<string, Map<string, unknown>>` of handlers plus a `Map<string, Set<string>>` of
+`default: false` providers per task, created by `createState`.
 
 ## API reference
 
@@ -44,7 +45,7 @@ edit here updates every `ctx.require(registryPlugin)` call site.
 Available as `app.registry.*` on a started app, or `ctx.require(registryPlugin)`
 inside a plugin that declares `depends: [registryPlugin]`.
 
-### `register(task: string, provider: string, handler: unknown): void`
+### `register(task: string, provider: string, handler: unknown, opts?: { default?: boolean }): void`
 
 Registers a handler for a `(task, provider)` pair.
 
@@ -63,6 +64,19 @@ Registers a handler for a `(task, provider)` pair.
 ctx.require(registryPlugin).register("voiceover", "elevenlabs", createVoiceoverHandler(ctx));
 ```
 
+**`opts.default`** (optional 4th argument). `register(task, provider, handler, { default: false })`
+keeps the provider out of the running for the task default: `providers(task)` lists normal
+providers first, then the `default: false` ones, each group in registration order. A task with
+only `default: false` providers still returns them, so its first is still the default. Use it
+for a provider that must stay available by name but never be picked when a build item names
+none (for example `openai` for `image`, which is paid per call). The duplicate check is the same.
+
+```ts
+registry.register("image", "openai", handler, { default: false });
+registry.register("image", "codex", handler2);
+registry.providers("image"); // ["codex", "openai"]
+```
+
 ### `resolve(task: string, provider: string): unknown`
 
 Resolves a registered handler.
@@ -79,12 +93,13 @@ const handler = ctx.require(registryPlugin).resolve("voiceover", "elevenlabs");
 
 ### `providers(task: string): string[]`
 
-Provider names registered for a task, in registration (insertion) order. The first
-provider registered for a task is that task's default — the runner uses
-`providers(task)[0]` when a build item names no provider.
+Provider names registered for a task: providers not registered with `default: false`
+first, then the `default: false` ones, each group in registration order. The first
+entry is that task's default — the runner uses `providers(task)[0]` when a build item
+names no provider.
 
 - **Params:** `task` — task key.
-- **Returns:** provider names, first-registered first; `[]` for an unknown task.
+- **Returns:** provider names, default first; `[]` for an unknown task.
 - **Throws:** never.
 
 ```ts

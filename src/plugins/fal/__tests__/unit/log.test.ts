@@ -91,6 +91,28 @@ describe("createRequestLog", () => {
     expect(linesOf(file)[0]?.body).toMatchObject({ image_urls: { count: 2 } });
   });
 
+  it("logs an edit file by its file name, the refs staying in image_urls", async () => {
+    // Bug: the edit file joins `files` and breaks the ref names, or its raw URL is logged.
+    const file = path.join(dir, "fal.jsonl");
+    const log = createRequestLog(createTestCtx({ config: { requestLog: file } }));
+    const editFile = { path: "/series/s01/F04.markup.png", mimeType: "image/png", hash: "c" };
+    const entry: RequestLogEntry = {
+      ...IMAGE_ENTRY,
+      body: {
+        ...IMAGE_ENTRY.body,
+        markup_image_url: "https://v3.fal.media/files/x/F04.markup.png?sig=1"
+      },
+      editFile
+    };
+
+    await log?.write(entry, { requestId: "req-4" });
+
+    expect(linesOf(file)[0]?.body).toMatchObject({
+      image_urls: ["face.png", "plate.jpg"],
+      markup_image_url: "F04.markup.png"
+    });
+  });
+
   it("cuts URLs and data URIs anywhere in the body", async () => {
     const file = path.join(dir, "fal.jsonl");
     const log = createRequestLog(createTestCtx({ config: { requestLog: file } }));

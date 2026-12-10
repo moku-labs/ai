@@ -41,6 +41,8 @@ codex exec -m <model> -c model_reasoning_effort="<effort>" --sandbox workspace-w
 
 `--` is mandatory. `--image` is greedy and would take the prompt as another image otherwise.
 
+`markup` and `mask` are refused: codex would ignore the file. Use provider `fal` with model `gpt-image-2.6`.
+
 ## Prompt
 
 One line each: the instruction to generate exactly one image, the brief (`request.prompt`),

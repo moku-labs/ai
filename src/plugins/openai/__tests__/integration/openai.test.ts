@@ -4,6 +4,7 @@ import path from "node:path";
 import type { EnvProvider } from "@moku-labs/common";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { coreConfig, createCore } from "../../../../config";
+import { imagePlugin } from "../../../image";
 import { promptGenPlugin } from "../../../promptGen";
 import type { ChatMessage } from "../../../promptGen/contract";
 import { registryPlugin } from "../../../registry";
@@ -143,6 +144,12 @@ function createFakeOpenaiFetch(
     if (url.includes("/audio/speech")) {
       return fakeSpeechResponse(new Uint8Array([1, 2, 3, 4]));
     }
+    if (url.includes("/images/generations")) {
+      return Response.json({
+        data: [{ b64_json: Buffer.from([9, 8, 7]).toString("base64") }],
+        usage: { input_tokens: 10, output_tokens: 994, input_tokens_details: { text_tokens: 10 } }
+      });
+    }
     if (url.includes("/responses")) {
       const body = JSON.parse(String(init?.body ?? "{}")) as ResponsesBody;
       responsesBodies.push(body);
@@ -187,7 +194,14 @@ const fixtureEnvProvider: EnvProvider = {
  */
 function buildFramework(dbPath: string, withApiKey: boolean) {
   return createCore(coreConfig, {
-    plugins: [registryPlugin, voiceoverPlugin, translatePlugin, promptGenPlugin, openaiPlugin],
+    plugins: [
+      registryPlugin,
+      voiceoverPlugin,
+      translatePlugin,
+      promptGenPlugin,
+      imagePlugin,
+      openaiPlugin
+    ],
     pluginConfigs: {
       journal: { path: dbPath },
       ...(withApiKey ? { env: { providers: [fixtureEnvProvider] } } : {})
@@ -314,6 +328,22 @@ describe("openai integration", () => {
       "function_call",
       "function_call_output"
     ]);
+
+    await app.stop();
+  });
+
+  it("registers the image task and round-trips through app.image.generate() with provider openai", async () => {
+    vi.stubGlobal("fetch", createFakeOpenaiFetch());
+    const { createApp } = buildFramework(dbPath, true);
+    const app = createApp();
+    await app.start();
+
+    const result = await app.image.generate({ prompt: "a bar" }, { provider: "openai" });
+
+    expect(app.image.providers()).toEqual(["openai"]);
+    expect([...result.image]).toEqual([9, 8, 7]);
+    expect(result.mimeType).toBe("image/png");
+    expect(result.costUsd).toBeGreaterThan(0);
 
     await app.stop();
   });

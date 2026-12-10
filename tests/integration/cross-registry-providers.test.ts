@@ -1,5 +1,5 @@
 /**
- * @file Batch 5 — cross-plugin registry + provider integration (S18–S21).
+ * @file Batch 5 — cross-plugin registry + provider integration (S18–S22).
  *
  * Exercises the registry surface, the real elevenlabs/openai provider plugins
  * (fetch stubbed at the HTTP boundary — no network anywhere), and estimate
@@ -10,6 +10,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createApp } from "../../src/index";
 import {
   buildFileYaml,
   buildFramework,
@@ -287,5 +288,15 @@ describe("cross-plugin registry + providers integration", () => {
     expect(runnerEstimate.totalUsd).toBe(line.usd);
 
     await app.stop();
+  });
+
+  // ---------------------------------------------------------------------------
+  // S22 — the real app: openai registers image with default:false, so it is last
+  // ---------------------------------------------------------------------------
+
+  it("S22: openai is the last image provider in the real app", () => {
+    // Registration runs in onInit, so createApp() is enough: no app.start().
+    const app = createApp();
+    expect(app.registry.providers("image")).toEqual(["codex", "fal", "ark", "openai"]);
   });
 });

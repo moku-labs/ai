@@ -966,6 +966,8 @@ export type ImageRequest = {
   model?: string;                    // provider-scoped model id
   aspect?: string;                   // e.g. "9:16"; providers default to "9:16"
   refs?: ImageFile[];                // character sheet, location plate, earlier keyframe
+  markup?: ImageFile;                // transparent PNG of circles/arrows, same size as refs[0]; guides its edit; needs refs[0]; never with mask
+  mask?: ImageFile;                  // same size as refs[0]; white is edited, black is kept; needs refs[0]; never with markup
   params?: Record<string, unknown>;  // pass-through provider params
 };
 export type ImageOutput = { image: Uint8Array; mimeType: string }; // one image of a group
@@ -981,6 +983,11 @@ export type ImageHandler = {
   execute(request: ImageRequest, opts: { signal?: AbortSignal }): Promise<ImageResult>;
 };
 ```
+
+markup and mask: only some providers take them; the others refuse the request before any
+network call. markup: fal gpt-image-2.6 and openai. mask: fal gpt-image-2.5, gpt-image-2.6
+and nano-banana-3. ark and codex refuse both. In a build file they are `{ $file: ... }` or
+`{ $ref: ... }`, resolved and hashed by the runner like refs.
 
 Groups: a provider that makes several consistent images in one call (ark Seedream with
 params.images) returns all of them in `images` and the first again as image / mimeType.
@@ -1233,9 +1240,10 @@ a paid ElevenLabs plan. The default provider of music stays fal; name `provider:
 4.10 openai — app.openai (Complex tier; depends: [registryPlugin])
 --------------------------------------------------------------------------------
 Provider adapter via the official `openai` SDK (fetch-based; SDK retries disabled with
-maxRetries: 0 — the runner owns retry timing). onInit registers THREE handlers:
+maxRetries: 0 — the runner owns retry timing). onInit registers FOUR handlers:
 ("voiceover","openai") tts/handler.ts · ("translate","openai") translate/handler.ts ·
-("prompt-gen","openai") prompt-gen/handler.ts. Lazy client (constructed on first
+("prompt-gen","openai") prompt-gen/handler.ts · ("image","openai") image/handler.ts,
+registered with { default: false } (see Image below). Lazy client (constructed on first
 execute; info()/estimate() never touch it). Chat estimates use a chars/4 token
 heuristic; actual cost is usage-based when reported, heuristic fallback otherwise.
 Translate uses a fixed system prompt with temperature: 0 and never sets
@@ -1249,9 +1257,11 @@ export type Config = {
   models: { tts: string; chat: string }; // default { tts: "gpt-4o-mini-tts", chat: "gpt-4o-mini" }
   timeoutMs: number;                   // default 60_000 (SDK client timeout)
   priceOverrides: Record<string, { inputPerM?: number; outputPerM?: number; ttsPerMChars?: number }>;
+  imageTimeoutMs: number;              // default 300_000 (per images.edit / images.generate call)
+  imagePriceOverrides: Record<string, Partial<ImagePrice>>; // keyed by the SENT id, e.g. "gpt-image-2.6-sunburst"
 };
 export type PriceTable = Record<string, { inputPerM?: number; outputPerM?: number; ttsPerMChars?: number }>;
-export type State = { client: OpenaiClient | null; prices: PriceTable | null };
+export type State = { client: OpenaiClient | null; prices: PriceTable | null; imagePrices: ImagePriceTable | null };
 
 export type OpenaiApi = {
   info(): { provider: "openai"; configured: boolean; models: { tts: string; chat: string } };
@@ -1279,7 +1289,39 @@ Bundled prices: gpt-4o-mini $0.15/M in · $0.60/M out — gpt-4o $2.50/M in · $
 gpt-4o-mini-tts $15/M chars — tts-1 $15/M chars — tts-1-hd $30/M chars.
 Missing-key error: `[ai] OPENAI_API_KEY is not set.\n  Export it or set config.apiKeyEnv
 to the variable that holds your key.`
-Logs (redacted): openai:{tts|translate|prompt-gen}:{done|failed}.
+Logs (redacted): openai:{tts|translate|prompt-gen}:{done|failed}, openai:image:done,
+openai:image:no-usage.
+
+Image (`image/handler.ts`, `image/models.ts`, `image/request.ts`; estimate + execute, no job
+form). openai takes the "image" task directly through the Images API, with gpt-image-2.6,
+takes `markup`, has no `mask`, and prices the call from `usage`. openai is NEVER the image
+default: it registers with { default: false }, so registry.providers("image") lists it last
+(codex, fal, ark, openai) and a build item with no provider keeps landing on codex. Name it
+with provider: "openai".
+- Model: absent, "gpt-image-2.6" and "gpt-image-2.6-sunburst" are sent as
+  gpt-image-2.6-sunburst; any other model → TerminalProviderError 400.
+- Endpoint: refs → POST /v1/images/edits (multipart, refs as image[] parts, markup as a
+  `markup` part); no refs → POST /v1/images/generations (JSON). More than 16 refs → 400.
+- Body: prompt (+ "\n\nAvoid: <negative>"), size from aspect (9:16 1088x1920, 16:9
+  1920x1088, 1:1 1088x1088, 3:4 1440x1920, 4:3 1920x1440; absent → 9:16), n: 1,
+  quality (default medium), and from params: output_format png|jpeg|webp, complexity
+  low|medium|high, background transparent|opaque|auto, moderation low|auto, input_fidelity
+  high|low (edits only). params.resolution may only be "1080" (string or number). Other
+  params keys are never sent. A bad value → 400.
+- markup: a transparent PNG, same size as refs[0]; needs refs. mask → 400 ("openai image
+  does not take input.mask"): OpenAI reads a mask by transparency, the contract's mask is
+  white/black; use fal. markup and mask together → 400; either with no refs → 400. All
+  refusals run in estimate and execute before the key or any file is read. execute also
+  refuses an unresolved $ref/$file; estimate accepts it.
+- Cost: estimate is a fixed upper bound by quality (low and medium 0.15, high and auto
+  0.35 USD; high/auto are a guess). Actual cost comes from usage: (text in x 5 + image in x 8
+  + text out x 10 + image out x 30) / 1M; no usage → the estimate, with one
+  openai:image:no-usage per model. imagePriceOverrides replaces rows of the sent id.
+- Result: image = decoded data[0].b64_json; mimeType follows output_format (else image/png);
+  meta { model, endpoint, size, quality, usage? }, never the prompt.
+- Errors: 401/403 → Terminal with that status, 429 → Retryable 429, moderation_blocked →
+  Flagged. A timeout (imageTimeoutMs) is a Terminal 408, never retried: the call may already
+  be billed.
 
 --------------------------------------------------------------------------------
 4.11 codex — app.codex (Complex tier; depends: [registryPlugin])
@@ -1289,8 +1331,9 @@ Image and prompt-gen provider over the local Codex CLI (`codex exec`). onInit re
 no events. No API key: the CLI owns auth. Codex runs on the user's ChatGPT plan: images
 are priced from a table whose bundled row is an explicit "gpt-6-astra": 0 (a model
 without a price throws, it never counts as free); every prompt-gen result costs $0.
-Registered after openai and before claude, fal and ark, so codex is the first image
-provider (image.defaultProvider is "codex").
+Registered after openai and before claude, fal and ark. openai registers its image handler
+with { default: false }, so codex is the first image provider (image.defaultProvider is
+"codex") and codex, fal, ark, openai is the order. codex refuses input.markup and input.mask.
 
 Per call, both tasks: a fresh temp dir `codex-*` under workDir (resolved against the cwd;
 "" = os.tmpdir()), removed in `finally` on success and on every failure. Refs and images
@@ -2079,9 +2122,23 @@ seven tasks.
   veo-3.1-fast, vidu-q3, vidu-q3-ref, gemini-omni-1.1-flash,
   gemini-omni-1.1-flash-ref, gemini-omni-1.2-flash-ref. USD per second.
 - image: estimate + execute + submit + poll over the queue. Aliases nano-banana-pro,
-  seedream-4.5-edit, gpt-image-2.5 (default: imageDefaultModel), gpt-image-2.6 (Sunburst).
+  nano-banana-2.1, seedream-4.5-edit, gpt-image-2.5 (default: imageDefaultModel),
+  gpt-image-2.6 (Sunburst), nano-banana-3.
   A request with refs
-  goes to the edit endpoint. params.resolution 1K / 2K / 4K / 1080; params.quality (gpt).
+  goes to the edit endpoint. params.resolution 1K / 2K / 4K / 1080 (nano-banana-3 also 8K); params.quality (gpt).
+  Markup and mask (input.markup, input.mask): the file is uploaded with the refs and sent
+  on the edit endpoint as markup_image_url / mask_url (refs[0] is the image edited; the
+  caller makes the file the same size as refs[0]; fal answers 422 on a mismatch).
+  gpt-image-2.6 takes markup and mask; gpt-image-2.5 and nano-banana-3 take mask only;
+  nano-banana-pro, nano-banana-2.1 and seedream-4.5-edit take neither. A TerminalProviderError
+  400 before the key is read or any upload: markup and mask both set, either with no refs,
+  or a model that does not take it ("Use one of: <aliases>"). A params.markup_image_url or
+  params.mask_url never goes out next to the file: the file wins.
+  nano-banana-3 (google/nano-banana-3, /edit with refs): aspects as nano-banana-2.1 plus
+  8:1 and 1:8; resolutions 1K / 2K / 4K / 8K (default 1K; 1080 → 1K); params.output_format
+  jpeg, png or webp is kept, anything else → png; thinking_level, safety_tolerance, seed and
+  system_prompt pass through. costUsd is usage.cost when fal returns a number there
+  (meta.usage { inputTokens, outputImageTokens, outputTextTokens }), else the table price.
   gpt-image-2.6 has the 2.5 body; 1080 or none → explicit size (9:16 → 1088x1920);
   params.reasoning_effort passes through. gpt-image-2.5 and 2.6 only: params.background "auto" | "transparent" | "opaque" (other values
   are not sent). transparent with no known params.output_format (jpeg, png, webp) → png;
@@ -2123,7 +2180,9 @@ Video keys are unprefixed (`<alias>`, `<alias>@<resolution>`, `<alias>+audio`,
 or per generation), `sfx:<alias>` (USD per started second), `sprite:<alias>` (USD per
 image), `llm:<id>#in` / `llm:<id>#out` (USD per M tokens). Bundled:
 image:nano-banana-pro@1K/@2K/@4K 0.15/0.15/0.30, image:seedream-4.5-edit 0.04,
-image:gpt-image-2.5 0.05, image:gpt-image-2.5@2K 0.06, image:gpt-image-2.6 0.05, image:gpt-image-2.6@2K 0.06,music:elevenlabs-music-v2.5 0.60, music:stable-audio-2.5 0.20,
+image:gpt-image-2.5 0.05, image:gpt-image-2.5@2K 0.06, image:gpt-image-2.6 0.05, image:gpt-image-2.6@2K 0.06,
+image:nano-banana-3@1K/@2K/@4K/@8K 0.15/0.15/0.30/0.60 (a budget upper bound; 4K and 8K
+are a guess),music:elevenlabs-music-v2.5 0.60, music:stable-audio-2.5 0.20,
 sfx:elevenlabs-sfx-v2 0.002, sprite:birefnet 0.002.
 
 Types (src/plugins/fal/types.ts; `Fal.*` namespace):
@@ -2921,7 +2980,8 @@ everything it depends on):
                     ("sfx","elevenlabs"), ("music","elevenlabs"),
                     ("dialogue","elevenlabs")                                        Complex
  14. openai        (deps: registry) — onInit registers ("voiceover","openai"),
-                    ("translate","openai"), ("prompt-gen","openai")                  Complex
+                    ("translate","openai"), ("prompt-gen","openai"),
+                    ("image","openai", { default: false })                           Complex
  15. codex         (deps: registry) — ("image","codex"), ("prompt-gen","codex")     Complex
  16. claude        (deps: registry) — ("prompt-gen","claude")                       Complex
  17. fal           (deps: registry) — ("video","fal"), ("image","fal"),
