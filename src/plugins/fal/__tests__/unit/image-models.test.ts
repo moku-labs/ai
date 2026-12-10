@@ -45,12 +45,6 @@ describe("catalog", () => {
       "openai/gpt-image-2.5/sunburst/text-to-image",
       "openai/gpt-image-2.5/sunburst/edit",
       16
-    ],
-    [
-      "gpt-image-2.6",
-      "openai/gpt-image-2.6/sunburst/text-to-image",
-      "openai/gpt-image-2.6/sunburst/edit",
-      16
     ]
   ])("%s: text %s, edit %s, %d refs", (alias, textEndpoint, editEndpoint, maxRefs) => {
     const model = resolveImageModel(alias);

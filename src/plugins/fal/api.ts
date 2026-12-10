@@ -58,7 +58,7 @@ function videoModels(prices: Readonly<Record<string, number>>): FalModelInfo[] {
  * @returns One entry per image alias, in catalog order.
  * @example
  * ```ts
- * imageModelInfos(mergePrices({}))[2]; // => { id: "gpt-image-2.5", price: { usd: 0.05, per: "image" } }
+ * imageModelInfos(mergePrices({}))[3]; // => { id: "gpt-image-2.5", price: { usd: 0.05, per: "image" } }
  * ```
  */
 function imageModelInfos(prices: Readonly<Record<string, number>>): FalModelInfo[] {
