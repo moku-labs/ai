@@ -266,6 +266,7 @@ Seedance 2.5 and 2.0 Mini 1080p have no bundled price. Add `seedance-2.5@1080p` 
 | `seedream-4.5-edit` | `fal-ai/bytedance/seedream/v4.5/text-to-image` | `fal-ai/bytedance/seedream/v4.5/edit` | 10 | `2K` → `image_size: "auto_2K"`; `1080` → preset name; `1K` / `4K` ignored | `9:16 16:9 1:1 3:4 4:3` |
 | `gpt-image-2.5` (default) | `openai/gpt-image-2.5/sunburst/text-to-image` | `openai/gpt-image-2.5/sunburst/edit` | 16 | `2K` → 2K size; `1080` or none → preset name; `1K` / `4K` ignored | `9:16 16:9 1:1 3:4 4:3` |
 | `gpt-image-2.6` | `openai/gpt-image-2.6/sunburst/text-to-image` | `openai/gpt-image-2.6/sunburst/edit` | 16 | `2K` → 2K size; `1080` or none → 1080 size; `1K` / `4K` ignored | `9:16 16:9 1:1 3:4 4:3` |
+| `nano-banana-3` | `google/nano-banana-3` | `google/nano-banana-3/edit` | 14 | native `1K` / `2K` / `4K` / `8K`, default `1K`; `1080` → `1K` | `nano-banana-2.1`'s |
 
 GPT Image 2.6 (Sunburst) has the 2.5 body. fal's
 `reasoning_effort` (`low` / `medium` / `high`, fal default `high`) passes through `params` as it is.
@@ -273,7 +274,15 @@ GPT Image 2.6 (Sunburst) has the 2.5 body. fal's
 Nano Banana 2.1 takes fal's other inputs as pass-through `params`: `thinking_level` (`minimal` / `medium` /
 `high`), `safety_tolerance` (`"1"`–`"6"`), `seed`, `system_prompt`. Unset, fal uses its own defaults.
 
-`params.resolution` must be `1K`, `2K`, `4K` or `1080`; any other value is a terminal error. `aspect` defaults to
+Nano Banana 3 is the fallback for GPT Image 2.6. It has Nano's body, with two differences: `8K` is a native
+resolution (only on this model; any other model refuses it), and `output_format` is the caller's `png`, `jpeg` or
+`webp`, else `png`. `thinking_level` (fal default `medium`), `safety_tolerance` (fal default `"4"`), `seed` and
+`system_prompt` pass through `params` as above; ai sets none of them. `enable_web_search` and `sync_mode` stay false.
+Its cost is the real one: fal answers `usage.cost`, and `costUsd` is that number (the table price when the result
+has none). `meta.usage` carries `inputTokens`, `outputImageTokens` and `outputTextTokens`, each one only when fal
+reports it as a number. No other model reads `usage`.
+
+`params.resolution` must be `1K`, `2K`, `4K` or `1080` (`nano-banana-3` also takes `8K`); any other value is a terminal error. `aspect` defaults to
 `9:16` and is checked against the size table of the resolution, when there is one.
 
 | Aspect | Seedream default size | Seedream / GPT 2.5 `1080` preset | GPT 2.6 `1080` size | GPT `2K` size |
@@ -294,6 +303,46 @@ never send it. `transparent` with `output_format: "jpeg"` is a terminal 400, thr
 is uploaded: `[ai] fal image model "gpt-image-2.5" cannot write a transparent jpeg.` Without `params.background`
 the body is unchanged. The prompt sent is `<prompt>\n\nAvoid: <negative>` when `negative` is set.
 Every other param passes through, but the mapped fields win: a param never raises `num_images` or changes the size.
+
+### Markup and mask edits
+
+`ImageRequest.markup` and `ImageRequest.mask` are files that guide the edit of `refs[0]`. The image edited is always
+the first ref, so both need at least one ref. fal reads them from the edit endpoint:
+
+| Alias | `mask` | `markup` |
+| --- | --- | --- |
+| `gpt-image-2.6` | yes (`mask_url`) | yes (`markup_image_url`) |
+| `gpt-image-2.5` | yes | no |
+| `nano-banana-3` | yes | no |
+| `nano-banana-pro`, `nano-banana-2.1`, `seedream-4.5-edit` | no | no |
+
+A markup is a transparent PNG with the annotations only, the same size as `refs[0]`. A mask is the same size too:
+white marks what to edit, black what to keep. The caller makes the sizes match: ai checks no pixels, and fal answers
+422 before it bills when a markup does not fit the first image. fal takes one of the two, never both.
+
+Refused with a terminal 400 in `estimate` and in `submit`, before the key is read or anything is uploaded, in this order:
+
+1. `markup` and `mask` both set: `[ai] fal image takes input.markup or input.mask, not both.`
+2. `markup` or `mask` set and no refs: `[ai] fal image input.<kind> edits input.refs[0], but there are no refs.`
+3. the model does not take the kind: `[ai] fal image model "<alias>" does not take input.<kind>.` with
+   `Use one of: <the aliases that do>.`
+
+The file is uploaded in the same call as the refs and sent as `markup_image_url` or `mask_url`; `image_urls` holds the
+refs only. A `params.markup_image_url` or `params.mask_url` never goes out next to an edit file: the file replaces
+both. An unresolved `$ref` / `$file` is refused at `submit` only (`estimate` accepts it, as the runner plans the
+unresolved form).
+
+```yaml
+items:
+  - id: F04
+    task: image
+    provider: fal
+    input:
+      prompt: "The bartender looks down at the glass he is polishing."
+      model: gpt-image-2.6
+      refs: [{ $ref: s01.keyframe }, { $ref: s01.bartender-face }]
+      markup: { $file: "fix/F04.markup.png" }
+```
 
 Refs must be resolved `{ path, mimeType, hash }` files at `submit`; `estimate` only counts them.
 The result is `images[0]`: the MIME type is fal's `content_type`, else the download's `content-type`, else the URL
@@ -729,7 +778,7 @@ instead, never the error text. prompt-gen's `prompt` is `request.prompt`, or wit
 user or tool message. `body` is the posted body without its prompt field (`prompt`, sfx `text`, or the chat `messages`),
 every string cut: http(s) URLs to `<host>/…/<last segment>`, data URIs to `data:<mime>;<length>`. Ref URLs
 (`image_urls`, the chat `image_url` parts) become the file names when there is one per uploaded file, else
-`{ count }`. Video matches `image_urls` to the first frame and the image refs, or to the image refs alone on
+`{ count }`. The markup or mask URL (`markup_image_url`, `mask_url`) is logged as its file name. Video matches `image_urls` to the first frame and the image refs, or to the image refs alone on
 `kling-o3-ref`; its other URL fields (`image_url`, `end_image_url`, `reference_image_urls`, …) are cut like any
 string. Never the key or a header. A failed write warns `fal:request-log:failed` once and never fails the request.
 
@@ -746,6 +795,7 @@ other tasks' keys carry the task:
 | `image:gpt-image-2.5` | 0.05 | per image |
 | `image:gpt-image-2.5@2K` | 0.06 | per image, estimated from fal's high-quality size table |
 | `image:gpt-image-2.6` / `@2K` | 0.05 / 0.06 | per image, 2.5's prices as an upper bound: fal bills 2.6 in tokens, 1920×1072 high ≈ 0.039 of image output |
+| `image:nano-banana-3@1K` / `@2K` / `@4K` / `@8K` | 0.15 / 0.15 / 0.30 / 0.60 | per image, a budget upper bound: 2K measured 0.098 from `usage.cost`; 4K and 8K are a guess from fal's note that the cost grows with the resolution. The journal gets `usage.cost` |
 | `music:elevenlabs-music-v2.5` | 0.60 | per started minute |
 | `music:stable-audio-2.5` | 0.20 | per generation |
 | `llm:<id>#in` / `llm:<id>#out` | the prompt-gen table | per M tokens |

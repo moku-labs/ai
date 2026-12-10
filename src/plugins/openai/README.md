@@ -1,21 +1,22 @@
 # openai
 
-> OpenAI provider adapter — one plugin, three capabilities: voiceover (tts), translate, and prompt-gen via the official `openai` SDK.
+> OpenAI provider adapter — one plugin, four capabilities: voiceover (tts), translate, prompt-gen and image via the official `openai` SDK.
 
 ## Purpose
 
 `openai` is a provider plugin: it owns every OpenAI capability in the build system through the
 official fetch-based `openai` SDK (v5+, no axios). It does not define any task of its own —
-instead it implements the task-owned contracts of three task plugins and registers a handler for
+instead it implements the task-owned contracts of four task plugins and registers a handler for
 each in `onInit`: `("voiceover", "openai")` from the tts submodule, `("translate", "openai")` over
-Chat Completions, and `("prompt-gen", "openai")` over the Responses API (GPT-6 tool calling
-requires Responses). Task facades (`app.voiceover`,
-`app.translate`, `app.promptGen`) and the `runner` pipeline resolve those handlers through the
+Chat Completions, `("prompt-gen", "openai")` over the Responses API (GPT-6 tool calling
+requires Responses) and `("image", "openai")` over the Images API, registered with
+`{ default: false }`. Task facades (`app.voiceover`,
+`app.translate`, `app.promptGen`, `app.image`) and the `runner` pipeline resolve those handlers through the
 `registry` — consumers never call this plugin's handlers directly.
 
-The plugin earns its Complex tier by covering three capabilities behind one shared boundary:
+The plugin earns its Complex tier by covering four capabilities behind one shared boundary:
 submodules never import each other; the lazy SDK client (`client.ts`) and the bundled price table
-plus cost math (`prices.ts`) live at the plugin root and are shared by all three handlers. The
+plus cost math (`prices.ts`) live at the plugin root and are shared by all four handlers. The
 plugin's job is to translate each task contract into SDK calls, price every request in USD (both
 pre-flight estimates for the runner's budget gate and usage-based actual costs), and map every
 SDK failure onto the runner's retry taxonomy — with strict redaction (prompts, completions, and
@@ -32,6 +33,8 @@ Configured under the `openai` key of `pluginConfigs`.
 | `models` | `{ tts: string; chat: string }` | `{ tts: "gpt-4o-mini-tts", chat: "gpt-4o-mini" }` | Default model per capability. Every request may override via its own `model` field. |
 | `timeoutMs` | `number` | `60_000` | Request timeout for tts and translate, ms — the SDK client's own `timeout` option. A timeout surfaces as a retryable error. |
 | `promptGenTimeoutMs` | `number` | `900_000` | Request timeout for prompt-gen, ms, passed on each `responses.create` call: reasoning calls run for minutes. |
+| `imageTimeoutMs` | `number` | `300_000` | Request timeout for image calls, ms, passed on each `images.edit` / `images.generate` call. One call took 13-25 s in research2 (41 calls); high quality runs longer. A timeout is a terminal 408, see `## Image`. |
+| `imagePriceOverrides` | `Record<string, Partial<ImagePrice>>` | `{}` | Image price overrides keyed by the **sent** model id (`gpt-image-2.6-sunburst`). Merged field by field over the bundled row (`textInPerM`, `imageInPerM`, `textOutPerM`, `imageOutPerM`); `estimateUsd` is one field, so it is replaced whole. |
 | `priceOverrides` | `Record<string, { inputPerM?, cachedInputPerM?, cacheWritePerM?, cacheWrite12hPerM?, outputPerM?, ttsPerMChars? }>` | `{}` | USD price overrides by model, merged field-by-field over the bundled table. Required for custom/unlisted models — an unpriced model costs $0 (prompt-gen logs `openai:prompt-gen:unpriced` once per model). |
 
 ### Environment variables
@@ -102,7 +105,7 @@ app.openai.info();
 
 ### Registered handlers
 
-Everything else the plugin does is exposed through the three handlers it registers with the
+Everything else the plugin does is exposed through the four handlers it registers with the
 registry. Each implements its task's contract (`estimate` + `execute`) and is reached via that
 task's facade or the runner — with `provider: "openai"`.
 
@@ -253,14 +256,136 @@ const review = await app.promptGen.generate(
 );
 ```
 
+## Image
+
+`("image", "openai")` — `image/handler.ts`, implements `ImageHandler` (`estimate` + `execute`, no job
+form: one call answers in seconds). It calls the Images API directly, takes `markup`, and prices the
+call from `usage`. **openai is never the image default:** it registers with `{ default: false }`, so
+`registry.providers("image")` lists it last and a build item with no `provider` keeps landing on
+`codex`. Name it with `provider: "openai"`.
+
+```ts
+estimate(request: ImageRequest): { usd: number };
+execute(request: ImageRequest, opts: { signal?: AbortSignal }): Promise<ImageResult>;
+```
+
+**Model** (`image/models.ts`). `gpt-image-2.6-sunburst` is the only GPT Image model the key sees
+(checked 2026-12-09).
+
+| Request `model` | Sent as |
+|---|---|
+| absent | `gpt-image-2.6-sunburst` |
+| `gpt-image-2.6` | `gpt-image-2.6-sunburst` |
+| `gpt-image-2.6-sunburst` | the same |
+| anything else | 400 `[ai] openai image model "<model>" is not supported.` |
+
+**Request mapping** (`image/request.ts`, pure, no I/O). Every refusal is a `TerminalProviderError`
+with status 400, thrown by `estimate` and by `execute` before the key or any file is read.
+
+| Request | OpenAI field | Rule |
+|---|---|---|
+| `prompt` + `negative` | `prompt` | `"<prompt>\n\nAvoid: <negative>"` |
+| `refs` | `image` (`image[]` parts) | With refs: `POST /v1/images/edits` (multipart). Without: `POST /v1/images/generations` (JSON). More than 16 refs is refused. |
+| `markup` | `markup` (file) | Edits only. |
+| `aspect` | `size` | See the sizes table. Absent: `9:16`. |
+| `params.resolution` | none | `"1080"`, the number `1080`, or absent. Anything else is refused. |
+| `params.quality` | `quality` | `low`, `medium`, `high`, `auto`. Absent: `medium`. |
+| `params.output_format` | `output_format` | `png`, `jpeg`, `webp`. Absent: not sent. |
+| `params.complexity` | `complexity` | `low`, `medium`, `high`. Absent: not sent. |
+| `params.background` | `background` | `transparent`, `opaque`, `auto`. Absent: not sent. |
+| `params.moderation` | `moderation` | `low`, `auto`. Absent: not sent. |
+| `params.input_fidelity` | `input_fidelity` | `high`, `low`, edits only. Absent or no refs: not sent. |
+| other `params` keys | none | Never sent. |
+| always | `n: 1` | |
+
+Sizes, copied from fal's GPT Image 2.6 table. With a `markup` the size is still sent from this
+table: the caller makes the markup the same size as `refs[0]`.
+
+| aspect | size |
+|---|---|
+| `9:16` | `1088x1920` |
+| `16:9` | `1920x1088` |
+| `1:1` | `1088x1088` |
+| `3:4` | `1440x1920` |
+| `4:3` | `1920x1440` |
+
+**Markup, and why not mask.** `markup` is a transparent PNG with annotations only (circles,
+arrows), the same size as `refs[0]`. It guides the edit of `refs[0]`, so it needs a ref. Three
+refusals, in this order:
+
+| # | When | Message |
+|---|---|---|
+| 1 | `markup` and `mask` both set | `[ai] openai image takes input.markup or input.mask, not both.` |
+| 2 | `markup` or `mask` with no refs | `[ai] openai image input.<kind> edits input.refs[0], but there are no refs.` |
+| 3 | `mask` set | `[ai] openai image does not take input.mask.` followed by `Use input.markup, or provider "fal" with model "gpt-image-2.6" for a mask.` |
+
+OpenAI reads a mask by transparency; the contract's mask is white and black (fal). Converting
+would need image decoding, so openai refuses it.
+
+**Unresolved files.** `estimate` accepts a `$ref` / `$file` object in `refs` or `markup`: the
+runner estimates the unresolved form. `execute` refuses it before the key is read:
+`[ai] openai image got an unresolved reference.`
+
+**Estimate and cost** (`prices.ts`). `estimate` is a fixed upper bound by quality: `low` and
+`medium` 0.15, `high` and `auto` 0.35 USD. Medium 0.15 is above the highest of 41 measured medium
+calls (0.133); low equals medium because input tokens dominate with refs. **High and auto are a
+guess** (output about 4x medium). A token-based estimate would need the size of each ref in image
+tokens, which is unknown before the call. The journal gets the real cost from `usage`:
+
+```
+cost = (text in x 5 + image in x 8 + text out x 10 + image out x 30) / 1_000_000
+```
+
+A missing count is 0. Without `output_tokens_details`, all `output_tokens` are priced as image out.
+The same formula research2 used on 41 real calls: 338 text in, 3044 image in and 994 image out
+cost 0.055862 USD. An answer with no `usage` costs the estimate, and `openai:image:no-usage`
+`{ model }` is logged once per model.
+
+**Result.** `image` is the decoded `data[0].b64_json`; `mimeType` follows the sent `output_format`
+(`jpeg`, `webp`, else `image/png`); `costUsd` is the actual cost. `meta` is
+`{ model, endpoint: "edits" | "generations", size, quality, usage: { textIn, imageIn, textOut, imageOut } }`,
+never the prompt, and `usage` is left out when the answer had none. An answer with no
+`data[0].b64_json` throws `[ai] OpenAI returned no image.`
+
+**Errors.** 401 and 403 are `TerminalProviderError` with that status, 429 is a
+`RetryableProviderError` (429), `moderation_blocked` is a `FlaggedProviderError`. **A timeout is
+terminal, never retried:** `TerminalProviderError("[ai] OpenAI image request timed out.", 408)`,
+because the call may already be billed. The studio falls back to fal on its own rules. SDK
+`maxRetries` stays 0.
+
+```ts
+// Fix one frame: the keyframe and a face to keep, with circles drawn on a transparent PNG.
+const fixed = await app.image.generate(
+  {
+    prompt: "The bartender looks down at the glass he is polishing.",
+    model: "gpt-image-2.6",
+    refs: [keyframe, bartenderFace],
+    markup: { path: "fix/F04.markup.png", mimeType: "image/png", hash: "sha256:ab12" },
+    params: { quality: "high", complexity: "high" }
+  },
+  { provider: "openai" }
+);
+```
+
+In a build file the files are references, resolved and hashed by the runner:
+
+```yaml
+input:
+  prompt: The bartender looks down at the glass he is polishing.
+  refs: [{ $ref: s01.keyframe }, { $ref: s01.bartender }]
+  markup: { $file: fix/F04.markup.png }
+```
+
 ## Events
 
 None. The plugin emits nothing and listens to nothing — all communication is through the
-registry (three `register` calls in `onInit`) and thrown/returned values. Diagnostics go through
+registry (four `register` calls in `onInit`) and thrown/returned values. Diagnostics go through
 `ctx.log` only: `openai:tts:done`, `openai:translate:done`, `openai:prompt-gen:done` on success
-(model + token/character counts, never text) and `openai:tts:failed` /
-`openai:translate:failed` / `openai:prompt-gen:failed` on failure (redacted error class +
-status/kind only), and `openai:prompt-gen:unpriced` (model only) once per model without a price.
+(model + token/character counts, never text), `openai:image:done` (`{ model, endpoint, costUsd, bytes }`)
+and `openai:tts:failed` /
+`openai:translate:failed` / `openai:prompt-gen:failed` / `openai:image:failed` on failure (redacted error class +
+status/kind only), `openai:prompt-gen:unpriced` (model only) once per model without a price, and
+`openai:image:no-usage` (model only) once per model when an image answer carries no `usage`.
 
 ## Usage examples
 
@@ -338,22 +463,28 @@ const app = createApp({
 
 ### Registration
 
-`openai` depends on `registryPlugin` (mandatory-depends). In `onInit` it registers all three
+`openai` depends on `registryPlugin` (mandatory-depends). In `onInit` it registers all four
 handlers via `ctx.require(registryPlugin)`; nothing happens in `onStart`/`onStop` — the SDK
 client is stateless HTTP over fetch, created lazily. After init, `"openai"` appears in
-`app.voiceover.providers()`, `app.translate.providers()`, and `app.promptGen.providers()`
-(registration order decides each task's implicit default provider — `elevenlabs` registers
-before `openai` in the framework assembly, so `openai` is the voiceover fallback, not the
-default).
+`app.voiceover.providers()`, `app.translate.providers()`, `app.promptGen.providers()` and
+`app.image.providers()` (registration order decides each task's implicit default provider —
+`elevenlabs` registers before `openai` in the framework assembly, so `openai` is the voiceover
+fallback, not the default). The image handler is registered with `{ default: false }`, so it
+sorts last in `app.image.providers()` and never becomes the image default: `openaiPlugin` runs
+`onInit` before `codex`, `fal` and `ark`, and without the opt-out every build item with no
+`provider` would move from codex to the paid OpenAI API.
 
 ### Lazy client
 
 `getOpenaiClient` (`client.ts`) constructs the SDK client on the first `execute()` and caches it
 in plugin state. `info()` and `estimate()` never touch it, so a keyless environment can still
 inspect providers and price work. The client is a thin structurally-typed wrapper
-(`OpenaiClient` in `types.ts`) covering exactly the three SDK calls the handlers make
-(`audio.speech.create`, `chat.completions.create`, `responses.create`) —
-deliberately not the SDK's own namespace type, which `.d.ts` bundling drops.
+(`OpenaiClient` in `types.ts`) covering exactly the SDK calls the handlers make
+(`audio.speech.create`, `chat.completions.create`, `responses.create`, `images.edit`,
+`images.generate`) — deliberately not the SDK's own namespace type, which `.d.ts` bundling drops.
+`toUploadable` (`client.ts`, the only file that imports the SDK's `toFile`) reads a local file as
+an upload named by its basename; the image handler calls it from `execute` only, after every
+refusal.
 
 ### Error classification and retries
 
@@ -370,6 +501,7 @@ reads:
 | Network / connection failure | `RetryableProviderError` | `kind: "network"` | retried with backoff |
 | HTTP 429 rate limit | `RetryableProviderError` | `status: 429`, `retryAfterMs` | retried; `Retry-After` honored |
 | HTTP 5xx | `RetryableProviderError` | `status` | retried with backoff |
+| image request timeout | `TerminalProviderError` | `status: 408` | terminal `failed`, never retried: the call may be billed |
 | Other HTTP 4xx | `TerminalProviderError` | `status` | terminal `failed`, never retried |
 | Content policy / refusal | `FlaggedProviderError` | `kind: "content-policy"` | terminal `flagged`, never re-queued |
 | prompt-gen `execute` without an API key | `PromptGenUnavailableError` | `reason: "auth"` | promptGen falls back to the next provider |
@@ -412,13 +544,13 @@ health signal honest.
 
 ```
 openai/
-├── index.ts             # createPlugin: depends [registry], onInit registers 3 handlers
+├── index.ts             # createPlugin: depends [registry], onInit registers 4 handlers
 ├── types.ts             # Config/State/OpenaiClient/request-response shapes (error classes re-exported as types)
 ├── errors.ts            # RetryableProviderError / TerminalProviderError / FlaggedProviderError (runtime values)
-├── state.ts             # { client: null, prices: null, turns: Map } — client and prices lazy
+├── state.ts             # { client: null, prices: null, imagePrices: null, turns: Map } — client and prices lazy
 ├── api.ts               # app.openai.info()
 ├── client.ts            # lazy SDK factory, call options, error classification, redaction
-├── prices.ts            # bundled price table + chat, tts and cache-aware cost math
+├── prices.ts            # bundled price tables + chat, tts, cache-aware and image cost math
 ├── images.ts            # local image files as base64 data URLs
 ├── tts/handler.ts       # VoiceoverHandler ("voiceover", "openai")
 ├── translate/handler.ts # TranslateHandler ("translate", "openai"), Chat Completions
@@ -427,5 +559,9 @@ openai/
 │   ├── models.ts        # model ids, GPT-6 family, effort map, long-context tier
 │   ├── request.ts       # checks before I/O + the Responses request body
 │   └── answer.ts        # answer reading, usage, cost, tool-turn memory
+├── image/
+│   ├── handler.ts       # ImageHandler ("image", "openai", default: false), Images API
+│   ├── models.ts        # gpt-image-2.6 -> gpt-image-2.6-sunburst, the sizes table
+│   └── request.ts       # checks before I/O + the request plan (endpoint, fields, files)
 └── __tests__/           # unit + integration (mocked SDK boundary, no network)
 ```

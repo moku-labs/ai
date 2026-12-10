@@ -442,6 +442,8 @@ There is no cn image model yet. `input.model` defaults to the table's model. Any
 | `negative` | Dropped, with one `ark:negative:ignored` warning per process |
 | — | `response_format: "url"`, `watermark: false` |
 
+`markup` and `mask` are refused: `[ai] ark image does not take input.markup or input.mask.\n  Use provider "fal" with model "gpt-image-2.6".`
+
 **Refs (image-to-image).** Each local ref goes out as `data:<mime>;base64,...`, the format in
 lowercase. Nothing is hosted. The prompt cites refs by position ("image 1"). Without `params.images`,
 Seedream makes one image: `sequential_image_generation` is left at its default, `disabled`. Ark limits each ref to jpeg, png,
