@@ -18,6 +18,7 @@ const NANO_21 = resolveImageModel("nano-banana-2.1");
 const SEEDREAM = resolveImageModel("seedream-4.5-edit");
 const GPT = resolveImageModel("gpt-image-2.5");
 const GPT_26 = resolveImageModel("gpt-image-2.6");
+const NANO_3 = resolveImageModel("nano-banana-3");
 
 describe("catalog", () => {
   it("lists the aliases in catalog order", () => {
@@ -26,7 +27,8 @@ describe("catalog", () => {
       "nano-banana-2.1",
       "seedream-4.5-edit",
       "gpt-image-2.5",
-      "gpt-image-2.6"
+      "gpt-image-2.6",
+      "nano-banana-3"
     ]);
   });
 
@@ -69,7 +71,7 @@ describe("catalog", () => {
     expect(caught).toMatchObject({
       status: 400,
       message:
-        '[ai] Unknown fal image model "dall-e".\n  Use one of: nano-banana-pro, nano-banana-2.1, seedream-4.5-edit, gpt-image-2.5, gpt-image-2.6.'
+        '[ai] Unknown fal image model "dall-e".\n  Use one of: nano-banana-pro, nano-banana-2.1, seedream-4.5-edit, gpt-image-2.5, gpt-image-2.6, nano-banana-3.'
     });
   });
 });
@@ -91,7 +93,10 @@ describe("imageResolution", () => {
     [GPT, "1080", "1080"],
     [GPT, "1K", undefined],
     [GPT, "4K", undefined],
-    [GPT, 1080, "1080"]
+    [GPT, 1080, "1080"],
+    [NANO_3, undefined, "1K"],
+    [NANO_3, "8K", "8K"],
+    [NANO_3, "1080", "1K"]
   ])("%#: %s at %s plans %s", (model, asked, planned) => {
     expect(imageResolution(model, asked)).toBe(planned);
   });
@@ -288,6 +293,32 @@ describe("body builders", () => {
   it("nano-banana-pro keeps png whatever output_format the caller asks", () => {
     expect(NANO.body({ ...input, resolution: "1K", outputFormat: "jpeg" })).toMatchObject({
       output_format: "png"
+    });
+  });
+
+  it.each([
+    ["png", "png"],
+    ["jpeg", "jpeg"],
+    ["webp", "webp"],
+    ["gif", "png"],
+    [undefined, "png"]
+  ])("nano-banana-3 output_format %s → %s", (outputFormat, sent) => {
+    // Bug: an unknown format reaches fal, or the png default is lost.
+    expect(NANO_3.body({ ...input, resolution: "1K", outputFormat })).toMatchObject({
+      output_format: sent
+    });
+  });
+
+  it("nano-banana-3 sends the nano body otherwise", () => {
+    expect(NANO_3.body({ ...input, resolution: "8K", imageUrls: ["u1"] })).toEqual({
+      prompt: "p",
+      aspect_ratio: "9:16",
+      resolution: "8K",
+      num_images: 1,
+      output_format: "png",
+      enable_web_search: false,
+      sync_mode: false,
+      image_urls: ["u1"]
     });
   });
 });

@@ -22,11 +22,14 @@ import type { RequestLog, RequestLogEntry } from "../log";
 import { createRequestLog, withRequestLog } from "../log";
 import { resolvePrices } from "../prices";
 import type { FalContext, LocalFile } from "../types";
-import type { ResolvedImageModel } from "./models";
+import type { EditFileKind, ResolvedImageModel } from "./models";
 import {
   checkImageAspect,
   checkImageBackground,
+  checkImageEditFiles,
   DEFAULT_IMAGE_ASPECT,
+  EDIT_FILE_FIELDS,
+  editFileKind,
   imageResolution,
   promptWithNegative,
   resolveImageModel
@@ -86,6 +89,16 @@ export type ImagePlan = {
 /** Params the body builders map themselves; never passed through. */
 const CONSUMED_PARAMS: readonly string[] = ["resolution", "quality", "background"];
 
+/** The pass-through params an edit file replaces: fal takes one of them, never both. */
+const EDIT_FILE_PARAMS: readonly string[] = Object.values(EDIT_FILE_FIELDS);
+
+/** Usage keys of a `costFromUsage` result: `meta.usage` name, then fal's `usage` name. */
+const USAGE_TOKENS: readonly (readonly [string, string])[] = [
+  ["inputTokens", "input_tokens"],
+  ["outputImageTokens", "output_image_tokens"],
+  ["outputTextTokens", "output_text_tokens"]
+];
+
 /** Log event for a failed image job. */
 const FAILED_EVENT = "fal:image:failed";
 
@@ -118,14 +131,24 @@ function stringParameter(value: unknown): string | undefined {
 }
 
 /**
+ * An uploaded edit file: its kind and the URL fal reads it from.
+ */
+type EditUpload = {
+  /** `markup` or `mask`. */
+  kind: EditFileKind;
+  /** The uploaded URL. */
+  url: string;
+};
+
+/**
  * Plans a request without I/O: model (default `config.imageDefaultModel`),
- * ref count against the model's limit (refs may still be `$ref`s), resolution,
- * aspect, background and cost.
+ * ref count against the model's limit (refs may still be `$ref`s), the edit
+ * files (markup / mask), resolution, aspect, background and cost.
  *
  * @param ctx - Plugin context (config, price table).
  * @param request - The image request.
  * @returns The plan.
- * @throws {TerminalProviderError} A 400 for an unknown model, too many refs, a bad resolution or aspect, a transparent jpeg, or a missing price.
+ * @throws {TerminalProviderError} A 400 for an unknown model, too many refs, an edit file the request or model cannot take, a bad resolution or aspect, a transparent jpeg, or a missing price.
  */
 export function planImage(ctx: FalContext, request: ImageRequest): ImagePlan {
   const model = resolveImageModel(request.model ?? ctx.config.imageDefaultModel);
@@ -138,6 +161,9 @@ export function planImage(ctx: FalContext, request: ImageRequest): ImagePlan {
       BAD_REQUEST
     );
   }
+
+  // A markup or mask needs refs[0] and a model that takes it; refused before any key read or upload.
+  checkImageEditFiles(model, request);
 
   // Resolution first: it picks the size table the aspect is checked against.
   const resolution = imageResolution(model, request.params?.resolution);
@@ -195,27 +221,52 @@ function resolvedFiles(references: readonly unknown[]): LocalFile[] {
 }
 
 /**
+ * The request's markup or mask as a resolved local file, with its kind.
+ *
+ * @param request - The image request.
+ * @returns The kind and file, or undefined for a plain request.
+ * @throws {TerminalProviderError} A 400 when the file is not resolved.
+ * @example
+ * ```ts
+ * resolvedEditFile({ prompt: "p" }); // => undefined
+ * ```
+ */
+function resolvedEditFile(
+  request: ImageRequest
+): { kind: EditFileKind; file: LocalFile } | undefined {
+  const kind = editFileKind(request);
+  if (kind === undefined) return undefined;
+
+  const [file] = resolvedFiles([request[kind]]);
+  return file === undefined ? undefined : { kind, file };
+}
+
+/**
  * The posted body: pass-through params first, mapped fields last, so params
- * can never raise `num_images` or switch the size.
+ * can never raise `num_images` or switch the size. An uploaded edit file
+ * replaces both `markup_image_url` and `mask_url` params: fal takes one.
  *
  * @param plan - The plan.
  * @param request - The image request.
  * @param imageUrls - Uploaded ref URLs.
+ * @param edit - The uploaded markup or mask, if any.
  * @returns The body.
  * @example
  * ```ts
  * const plan: ImagePlan = { model: resolveImageModel("nano-banana-pro"), aspect: "9:16", resolution: "1K", refCount: 0, costUsd: 0.15 };
- * imageBody(plan, { prompt: "hero", params: { num_images: 4, seed: 7 } }, []).num_images; // => 1
- * imageBody(plan, { prompt: "hero", params: { num_images: 4, seed: 7 } }, []).seed; // => 7
+ * imageBody(plan, { prompt: "hero", params: { num_images: 4, seed: 7 } }, [], undefined).num_images; // => 1
+ * imageBody(plan, { prompt: "hero", params: { num_images: 4, seed: 7 } }, [], undefined).seed; // => 7
  * ```
  */
 function imageBody(
   plan: ImagePlan,
   request: ImageRequest,
-  imageUrls: readonly string[]
+  imageUrls: readonly string[],
+  edit: EditUpload | undefined
 ): Record<string, unknown> {
+  const consumed = edit === undefined ? CONSUMED_PARAMS : [...CONSUMED_PARAMS, ...EDIT_FILE_PARAMS];
   return {
-    ...passthroughParameters(request.params, CONSUMED_PARAMS),
+    ...passthroughParameters(request.params, consumed),
     ...plan.model.body({
       prompt: promptWithNegative(request.prompt, request.negative),
       aspect: plan.aspect,
@@ -224,13 +275,14 @@ function imageBody(
       quality: stringParameter(request.params?.quality),
       outputFormat: stringParameter(request.params?.output_format),
       background: stringParameter(request.params?.background)
-    })
+    }),
+    ...(edit === undefined ? {} : { [EDIT_FILE_FIELDS[edit.kind]]: edit.url })
   };
 }
 
 /**
- * Plans, uploads the refs and queues the job, writing the request log line
- * around the queue POST.
+ * Plans, uploads the refs and the edit file in one call, and queues the job,
+ * writing the request log line around the queue POST.
  *
  * @param ctx - Plugin context.
  * @param requestLog - The request log, or undefined when off.
@@ -247,23 +299,30 @@ async function submitImage(
   // Refuse what the model cannot take and read the key, before any upload.
   const plan = planImage(ctx, request);
   const files = resolvedFiles(request.refs ?? []);
+  const editFile = resolvedEditFile(request);
   const apiKey = resolveApiKey(ctx);
 
-  // Upload the refs; an abort here stops before anything is billed.
-  const imageUrls = await uploadFiles(ctx, files, { apiKey, signal });
+  // Upload the refs, then the edit file last; an abort here stops before anything is billed.
+  const uploads = editFile === undefined ? files : [...files, editFile.file];
+  const urls = await uploadFiles(ctx, uploads, { apiKey, signal });
   signal?.throwIfAborted();
+  const imageUrls = urls.slice(0, files.length);
+  const editUrl = urls[files.length];
+  const hasUploadedEditFile = editFile !== undefined && editUrl !== undefined;
+  const edit = hasUploadedEditFile ? { kind: editFile.kind, url: editUrl } : undefined;
 
   // Choose the endpoint (edit when there are refs), then build the body and its log entry.
   const { model } = plan;
   const endpoint = plan.refCount > 0 ? model.editEndpoint : model.textEndpoint;
-  const body = imageBody(plan, request, imageUrls);
+  const body = imageBody(plan, request, imageUrls, edit);
   const entry: RequestLogEntry = {
     task: "image",
     model: model.alias,
     endpoint,
     prompt: readString(body, "prompt") ?? request.prompt,
     body,
-    files
+    files,
+    ...(editFile === undefined ? {} : { editFile: editFile.file })
   };
 
   // Queue the job: once the POST is sent fal may bill it, so it runs to the end without the signal.
@@ -275,6 +334,47 @@ async function submitImage(
   );
   ctx.log.info("fal:image:submitted", { model: model.alias, endpoint, requestId: job.requestId });
   return { jobId: encodeJobId(job) };
+}
+
+/**
+ * The cost of a result: fal's `usage.cost` for a `costFromUsage` model when it
+ * is a number, else the plan's table price.
+ *
+ * @param plan - The plan of the request.
+ * @param usage - The result's `usage` field.
+ * @returns USD for the image.
+ * @example
+ * ```ts
+ * resultCostUsd({ model: resolveImageModel("nano-banana-pro"), aspect: "9:16", resolution: "1K", refCount: 0, costUsd: 0.15 }, { cost: 0.01 }); // => 0.15
+ * ```
+ */
+function resultCostUsd(plan: ImagePlan, usage: unknown): number {
+  if (plan.model.costFromUsage !== true) return plan.costUsd;
+
+  return readNumber(usage, "cost") ?? plan.costUsd;
+}
+
+/**
+ * `meta.usage` of a `costFromUsage` model: the token counts fal reports as
+ * numbers, left out when there are none.
+ *
+ * @param model - The resolved row.
+ * @param usage - The result's `usage` field.
+ * @returns `{ usage }`, or an empty object.
+ * @example
+ * ```ts
+ * usageMeta(resolveImageModel("nano-banana-pro"), { input_tokens: 3 }); // => {}
+ * ```
+ */
+function usageMeta(model: ResolvedImageModel, usage: unknown): { usage?: Record<string, number> } {
+  if (model.costFromUsage !== true) return {};
+
+  const tokens: Record<string, number> = {};
+  for (const [name, source] of USAGE_TOKENS) {
+    const count = readNumber(usage, source);
+    if (count !== undefined) tokens[name] = count;
+  }
+  return Object.keys(tokens).length > 0 ? { usage: tokens } : {};
 }
 
 /**
@@ -329,9 +429,10 @@ async function collectImage(
     endpoint: job.endpoint,
     requestId: job.requestId,
     ...(width === undefined ? {} : { width }),
-    ...(height === undefined ? {} : { height })
+    ...(height === undefined ? {} : { height }),
+    ...usageMeta(plan.model, readField(body, "usage"))
   };
-  return { image: bytes, mimeType, costUsd: plan.costUsd, meta };
+  return { image: bytes, mimeType, costUsd: resultCostUsd(plan, readField(body, "usage")), meta };
 }
 
 /**

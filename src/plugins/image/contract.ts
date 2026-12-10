@@ -46,6 +46,41 @@ export type ImageRequest = {
   aspect?: string;
   /** Reference images (character sheet, location plate, earlier keyframe). */
   refs?: ImageFile[];
+  /**
+   * Markup overlay: a transparent PNG with annotations only (circles, arrows),
+   * the same size as `refs[0]`. It guides the edit of `refs[0]`, so it needs
+   * `refs[0]`. Never send it together with `mask`. Only some providers take
+   * it: fal `gpt-image-2.6` and `openai`. Other providers refuse the request.
+   *
+   * @example
+   * ```ts
+   * const request: ImageRequest = {
+   *   prompt: "The bartender looks down at the glass he is polishing.",
+   *   model: "gpt-image-2.6",
+   *   refs: [keyframe, bartenderFace],
+   *   markup: { path: "fix/F04.markup.png", mimeType: "image/png", hash: "sha256:ab12" }
+   * };
+   * ```
+   */
+  markup?: ImageFile;
+  /**
+   * Edit mask, the same size as `refs[0]`: white marks what to edit, black
+   * what to keep. It limits the edit of `refs[0]`, so it needs `refs[0]`.
+   * Never send it together with `markup`. Only some providers take it: fal
+   * `gpt-image-2.5`, `gpt-image-2.6` and `nano-banana-3`. Other providers
+   * refuse the request.
+   *
+   * @example
+   * ```ts
+   * const request: ImageRequest = {
+   *   prompt: "Replace the glass with a coffee cup.",
+   *   model: "gpt-image-2.5",
+   *   refs: [keyframe],
+   *   mask: { path: "fix/F04.mask.png", mimeType: "image/png", hash: "sha256:cd34" }
+   * };
+   * ```
+   */
+  mask?: ImageFile;
   /** Pass-through provider params. */
   params?: Record<string, unknown>;
 };
@@ -109,6 +144,7 @@ export type ImageHandler = {
    *
    * @param request - The request to estimate.
    * @returns The estimated cost in US dollars.
+   * @throws {TerminalProviderError} When `execute` would refuse the request before any I/O, such as a provider that does not take `input.markup` or `input.mask`.
    * @example
    * ```ts
    * handler.estimate({ prompt: "a cat" }); // => { usd: 0.04 }
@@ -122,6 +158,8 @@ export type ImageHandler = {
    * @param opts - Execution options.
    * @param opts.signal - Abort signal for cancelling the in-flight request.
    * @returns The generation result.
+   * @throws {TerminalProviderError} A request the provider refuses before any I/O (a provider that does not take `input.markup` or `input.mask` throws this or an `Error`), or a failure that retrying cannot fix.
+   * @throws {Error} A failure the runner may retry, such as a rate limit or a server error.
    * @example
    * ```ts
    * await handler.execute({ prompt: "a cat" }, {});

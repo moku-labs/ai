@@ -3,6 +3,7 @@
  * text and edit endpoints, reference limit, aspects, resolution mapping, size
  * tables and body builder. A request with refs goes to the edit endpoint.
  */
+import type { ImageRequest } from "../../image/contract";
 import { TerminalProviderError } from "../errors";
 
 /**
@@ -18,7 +19,19 @@ export type ImageAlias =
   | "nano-banana-2.1"
   | "seedream-4.5-edit"
   | "gpt-image-2.5"
-  | "gpt-image-2.6";
+  | "gpt-image-2.6"
+  | "nano-banana-3";
+
+/**
+ * The two files of an image edit: a markup overlay and a mask. They name the
+ * file in the catalog and in refusal messages.
+ *
+ * @example
+ * ```ts
+ * const kind: EditFileKind = "markup";
+ * ```
+ */
+export type EditFileKind = "markup" | "mask";
 
 /**
  * Pixel size of an output image, as fal's `image_size` object.
@@ -50,13 +63,13 @@ export type ImageBodyInput = {
   prompt: string;
   /** Aspect ratio, checked against the model. */
   aspect: string;
-  /** Planned resolution (`1K`/`2K`/`4K` native, `2K`/`1080` sized), or undefined. */
+  /** Planned resolution (`1K`/`2K`/`4K`/`8K` native, `2K`/`1080` sized), or undefined. */
   resolution: string | undefined;
   /** Uploaded ref URLs (or data URIs), in request order. */
   imageUrls: readonly string[];
   /** `params.quality` when it is a string (gpt-image only). */
   quality: string | undefined;
-  /** `params.output_format` when it is a string: gpt-image maps it, nano keeps png, seedream gets it as a pass-through param. */
+  /** `params.output_format` when it is a string: gpt-image maps it, nano-banana-3 keeps jpeg and webp (else png), the other nano rows keep png, seedream gets it as a pass-through param. */
   outputFormat: string | undefined;
   /** `params.background` when it is a string: gpt-image sends a known value, nano and seedream never send it. */
   background: string | undefined;
@@ -85,6 +98,10 @@ export type ImageModel = {
   defaultResolution: string | undefined;
   /** Size tables by planned resolution; they limit the aspects at that resolution. */
   sizeTables: Readonly<Record<string, Readonly<Record<string, ImageSize | string>>>>;
+  /** Which edit files the model's edit endpoint takes. */
+  editFiles: readonly EditFileKind[];
+  /** True when the result's `usage.cost` is the real cost of the image. */
+  costFromUsage?: true;
   /** Builds the mapped body fields. */
   body: (input: ImageBodyInput) => Record<string, unknown>;
 };
@@ -160,6 +177,27 @@ const NANO_RESOLUTIONS: Readonly<Record<string, string>> = {
   "2K": "2K",
   "4K": "4K",
   "1080": "1K"
+};
+
+/** Nano Banana 3 resolution mapping: native `1K` / `2K` / `4K` / `8K`; `1080` → `1K`. */
+const NANO_3_RESOLUTIONS: Readonly<Record<string, string>> = {
+  "1K": "1K",
+  "2K": "2K",
+  "4K": "4K",
+  "8K": "8K",
+  "1080": "1K"
+};
+
+/** Output formats Nano Banana 3 accepts (fal schema, checked 2026-12-10). */
+const NANO_3_OUTPUT_FORMATS: ReadonlySet<string> = new Set(["png", "jpeg", "webp"]);
+
+/** Nano Banana 3 output format when `params.output_format` is not one of {@link NANO_3_OUTPUT_FORMATS}. */
+const DEFAULT_NANO_3_OUTPUT_FORMAT = "png";
+
+/** The body field that carries each edit file's uploaded URL. */
+export const EDIT_FILE_FIELDS: Readonly<Record<EditFileKind, string>> = {
+  markup: "markup_image_url",
+  mask: "mask_url"
 };
 
 /** Seedream 4.5 default output size by aspect. */
@@ -272,6 +310,26 @@ function nanoBananaBody(input: ImageBodyInput): Record<string, unknown> {
     enable_web_search: false,
     sync_mode: false,
     ...imageUrlsField(input.imageUrls)
+  };
+}
+
+/**
+ * Nano Banana 3 body: the Nano body, but `output_format` is the caller's
+ * `png`, `jpeg` or `webp`, else `png`.
+ *
+ * @param input - Planned fields.
+ * @returns The mapped body.
+ * @example
+ * ```ts
+ * nanoBanana3Body({ prompt: "p", aspect: "9:16", resolution: "1K", imageUrls: [], quality: undefined, outputFormat: "jpeg", background: undefined }).output_format; // => "jpeg"
+ * ```
+ */
+function nanoBanana3Body(input: ImageBodyInput): Record<string, unknown> {
+  const { outputFormat } = input;
+  const isKnownFormat = outputFormat !== undefined && NANO_3_OUTPUT_FORMATS.has(outputFormat);
+  return {
+    ...nanoBananaBody(input),
+    output_format: isKnownFormat ? outputFormat : DEFAULT_NANO_3_OUTPUT_FORMAT
   };
 }
 
@@ -427,6 +485,7 @@ export const imageModels: Readonly<Record<ImageAlias, ImageModel>> = {
     resolutions: NANO_RESOLUTIONS,
     defaultResolution: "1K",
     sizeTables: {},
+    editFiles: [],
     body: nanoBananaBody
   },
   "nano-banana-2.1": {
@@ -437,6 +496,7 @@ export const imageModels: Readonly<Record<ImageAlias, ImageModel>> = {
     resolutions: NANO_RESOLUTIONS,
     defaultResolution: "1K",
     sizeTables: {},
+    editFiles: [],
     body: nanoBananaBody
   },
   "seedream-4.5-edit": {
@@ -447,6 +507,7 @@ export const imageModels: Readonly<Record<ImageAlias, ImageModel>> = {
     resolutions: SIZED_RESOLUTIONS,
     defaultResolution: undefined,
     sizeTables: { "1080": PRESET_SIZES },
+    editFiles: [],
     body: seedreamBody
   },
   "gpt-image-2.5": {
@@ -457,6 +518,7 @@ export const imageModels: Readonly<Record<ImageAlias, ImageModel>> = {
     resolutions: SIZED_RESOLUTIONS,
     defaultResolution: undefined,
     sizeTables: { "2K": GPT_2K_SIZES, "1080": PRESET_SIZES },
+    editFiles: ["mask"],
     body: gptImageBody
   },
   "gpt-image-2.6": {
@@ -467,7 +529,21 @@ export const imageModels: Readonly<Record<ImageAlias, ImageModel>> = {
     resolutions: SIZED_RESOLUTIONS,
     defaultResolution: undefined,
     sizeTables: { "2K": GPT_2K_SIZES, "1080": GPT_26_1080_SIZES },
+    editFiles: ["markup", "mask"],
     body: gptImage26Body
+  },
+  "nano-banana-3": {
+    textEndpoint: "google/nano-banana-3",
+    editEndpoint: "google/nano-banana-3/edit",
+    // fal states no limit; Nano Banana Pro's limit, kept until fal states one.
+    maxRefs: 14,
+    aspects: NANO_21_ASPECTS,
+    resolutions: NANO_3_RESOLUTIONS,
+    defaultResolution: "1K",
+    sizeTables: {},
+    editFiles: ["mask"],
+    costFromUsage: true,
+    body: nanoBanana3Body
   }
 };
 
@@ -477,7 +553,7 @@ export const imageModels: Readonly<Record<ImageAlias, ImageModel>> = {
  * @returns Alias list.
  * @example
  * ```ts
- * imageAliases(); // => ["nano-banana-pro", "nano-banana-2.1", "seedream-4.5-edit", "gpt-image-2.5", "gpt-image-2.6"]
+ * imageAliases(); // => ["nano-banana-pro", "nano-banana-2.1", "seedream-4.5-edit", "gpt-image-2.5", "gpt-image-2.6", "nano-banana-3"]
  * ```
  */
 export function imageAliases(): ImageAlias[] {
@@ -521,13 +597,14 @@ export function resolveImageModel(model: string): ResolvedImageModel {
 
 /**
  * The planned resolution: the model's default without `params.resolution`;
- * otherwise one of {@link IMAGE_RESOLUTIONS}, mapped by the model (a value the
- * model does not map is ignored).
+ * otherwise one of {@link IMAGE_RESOLUTIONS} or a resolution the model maps on
+ * its own (`8K` on Nano Banana 3), mapped by the model (a value the model does
+ * not map is ignored).
  *
  * @param model - The resolved row.
  * @param asked - `params.resolution`, untrusted.
  * @returns The planned resolution, or undefined.
- * @throws {TerminalProviderError} A 400 for a value outside {@link IMAGE_RESOLUTIONS}.
+ * @throws {TerminalProviderError} A 400 for a value outside {@link IMAGE_RESOLUTIONS} that the model does not map either.
  * @example
  * ```ts
  * imageResolution(resolveImageModel("nano-banana-pro"), "1080"); // => "1K"
@@ -537,7 +614,9 @@ export function imageResolution(model: ImageModel, asked: unknown): string | und
   if (asked === undefined) return model.defaultResolution;
 
   const resolution = typeof asked === "string" ? asked : JSON.stringify(asked);
-  if (!IMAGE_RESOLUTIONS.includes(resolution)) {
+  const isKnown =
+    IMAGE_RESOLUTIONS.includes(resolution) || Object.hasOwn(model.resolutions, resolution);
+  if (!isKnown) {
     throw new TerminalProviderError(
       `[ai] fal image resolution "${resolution}" is not supported.\n  Use one of: ${IMAGE_RESOLUTIONS.join(", ")}.`,
       BAD_REQUEST
@@ -617,4 +696,59 @@ export function checkImageBackground(
  */
 export function promptWithNegative(prompt: string, negative: string | undefined): string {
   return negative === undefined || negative === "" ? prompt : `${prompt}\n\nAvoid: ${negative}`;
+}
+
+/**
+ * Which edit file a request carries: `markup`, else `mask`, else none. A
+ * request with both is refused by {@link checkImageEditFiles} before this is read.
+ *
+ * @param request - The image request.
+ * @returns The kind, or undefined for a plain request.
+ * @example
+ * ```ts
+ * editFileKind({ prompt: "p", mask: { path: "m.png", mimeType: "image/png", hash: "h" } }); // => "mask"
+ * ```
+ */
+export function editFileKind(request: ImageRequest): EditFileKind | undefined {
+  if (request.markup !== undefined) return "markup";
+  return request.mask === undefined ? undefined : "mask";
+}
+
+/**
+ * Refuses an edit file the request cannot use, in this order: markup and mask
+ * together, a file with no `refs[0]` to edit, a model whose edit endpoint does
+ * not take the kind. Pure; the files may still be unresolved.
+ *
+ * @param model - The resolved row.
+ * @param request - The image request.
+ * @returns {void} Nothing; a request without an edit file, or one the model takes, passes.
+ * @throws {TerminalProviderError} A 400 for each of the three refusals.
+ * @example
+ * ```ts
+ * checkImageEditFiles(resolveImageModel("gpt-image-2.6"), { prompt: "p", markup: { path: "m.png", mimeType: "image/png", hash: "h" } }); // throws: '[ai] fal image input.markup edits input.refs[0], but there are no refs.\n  Add the image to edit as the first ref.'
+ * ```
+ */
+export function checkImageEditFiles(model: ResolvedImageModel, request: ImageRequest): void {
+  const kind = editFileKind(request);
+  if (kind === undefined) return;
+
+  if (request.markup !== undefined && request.mask !== undefined) {
+    throw new TerminalProviderError(
+      "[ai] fal image takes input.markup or input.mask, not both.\n  Remove one of them.",
+      BAD_REQUEST
+    );
+  }
+  if ((request.refs?.length ?? 0) === 0) {
+    throw new TerminalProviderError(
+      `[ai] fal image input.${kind} edits input.refs[0], but there are no refs.\n  Add the image to edit as the first ref.`,
+      BAD_REQUEST
+    );
+  }
+  if (model.editFiles.includes(kind)) return;
+
+  const takers = imageAliases().filter(alias => imageModels[alias].editFiles.includes(kind));
+  throw new TerminalProviderError(
+    `[ai] fal image model "${model.alias}" does not take input.${kind}.\n  Use one of: ${takers.join(", ")}.`,
+    BAD_REQUEST
+  );
 }

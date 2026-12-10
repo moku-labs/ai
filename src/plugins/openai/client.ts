@@ -6,11 +6,14 @@
  * taxonomy (`src/plugins/runner/retry.ts` `classifyError` reads the hint
  * fields those classes carry).
  */
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import OpenAI, {
   APIConnectionTimeoutError,
   APIError,
   APIUserAbortError,
-  RateLimitError
+  RateLimitError,
+  toFile
 } from "openai";
 import { PromptGenUnavailableError } from "../promptGen/contract";
 import { FlaggedProviderError, RetryableProviderError, TerminalProviderError } from "./errors";
@@ -20,10 +23,15 @@ import type {
   OpenaiChatRequestBody,
   OpenaiClient,
   OpenaiContext,
+  OpenaiImageCall,
+  OpenaiImageEditBody,
+  OpenaiImageGenerateBody,
+  OpenaiImageResult,
   OpenaiResponse,
   OpenaiResponsesRequestBody,
   OpenaiSpeechRequestBody,
-  OpenaiSpeechResult
+  OpenaiSpeechResult,
+  OpenaiUploadable
 } from "./types";
 
 /**
@@ -44,6 +52,9 @@ const BUN_NO_IDLE_TIMEOUT: { timeout: false } = { timeout: false };
 
 /** Lowest HTTP status that counts as a server error. */
 const MIN_SERVER_ERROR = 500;
+
+/** HTTP status of a request timeout, the status of an image call that timed out. */
+const REQUEST_TIMEOUT = 408;
 
 /** Milliseconds per second, for a Retry-After in seconds. */
 const MS_PER_SECOND = 1000;
@@ -126,6 +137,31 @@ export function createOpenaiClient(options: {
         params: OpenaiResponsesRequestBody,
         callOptions?: OpenaiCallOptions
       ): Promise<OpenaiResponse> => raw.responses.create(params, callOptions)
+    },
+    images: {
+      /**
+       * Edits an image via the real SDK client (multipart). The body's extra
+       * keys (`markup`, `complexity`) are forwarded: the SDK sends every key.
+       *
+       * @param params - The edit body, files included.
+       * @param callOptions - Per-request options (abort signal, timeout).
+       * @returns The answer.
+       */
+      edit: (
+        params: OpenaiImageEditBody,
+        callOptions?: OpenaiCallOptions
+      ): Promise<OpenaiImageResult> => raw.images.edit(params, callOptions),
+      /**
+       * Generates an image via the real SDK client (JSON).
+       *
+       * @param params - The generate body.
+       * @param callOptions - Per-request options (abort signal, timeout).
+       * @returns The answer.
+       */
+      generate: (
+        params: OpenaiImageGenerateBody,
+        callOptions?: OpenaiCallOptions
+      ): Promise<OpenaiImageResult> => raw.images.generate(params, callOptions)
     }
   };
 }
@@ -413,6 +449,65 @@ export async function requestResponse(
   } catch (error) {
     // Caller-initiated abort propagates unchanged (clean-pause contract).
     if (signal?.aborted) throw error;
+    throw classifyOpenaiError(error);
+  }
+}
+
+/**
+ * Reads a local image file as an SDK upload named by its basename. The only
+ * place this plugin turns a path into SDK input; called from `execute` only,
+ * after every refusal.
+ *
+ * @param file - The file: path and MIME type.
+ * @param file.path - Path of the file on disk.
+ * @param file.mimeType - MIME type, e.g. `"image/png"`.
+ * @returns The upload.
+ * @example
+ * ```ts
+ * const upload = await toUploadable({ path: "frames/s3-012.png", mimeType: "image/png" });
+ * upload.name; // => "s3-012.png"
+ * ```
+ */
+export async function toUploadable(file: {
+  path: string;
+  mimeType: string;
+}): Promise<OpenaiUploadable> {
+  const bytes = await readFile(file.path);
+  return toFile(bytes, path.basename(file.path), { type: file.mimeType });
+}
+
+/**
+ * Resolves the SDK client and requests an image edit or generation with the
+ * image timeout, `config.imageTimeoutMs`, on this one request. A timeout is a
+ * terminal 408, never retried: the call may already be billed. Any other SDK
+ * error is mapped onto this plugin's provider error taxonomy.
+ *
+ * @param ctx - The openai plugin context.
+ * @param call - The endpoint and its body.
+ * @param signal - The caller-supplied abort signal, if any.
+ * @returns The answer.
+ * @throws {Error} When the API key is unset, or the request fails.
+ */
+export async function requestImage(
+  ctx: OpenaiContext,
+  call: OpenaiImageCall,
+  signal: AbortSignal | undefined
+): Promise<OpenaiImageResult> {
+  const client = getOpenaiClient(ctx);
+  const options = { ...toOpenaiCallOptions(signal), timeout: ctx.config.imageTimeoutMs };
+  try {
+    return call.endpoint === "edits"
+      ? await client.images.edit(call.body, options)
+      : await client.images.generate(call.body, options);
+  } catch (error) {
+    // Caller-initiated abort propagates unchanged (clean-pause contract).
+    if (signal?.aborted) throw error;
+    if (error instanceof APIConnectionTimeoutError) {
+      throw new TerminalProviderError(
+        "[ai] OpenAI image request timed out.\n  The call may be billed; it is not retried.",
+        REQUEST_TIMEOUT
+      );
+    }
     throw classifyOpenaiError(error);
   }
 }

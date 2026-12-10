@@ -1,13 +1,15 @@
 /**
  * Complex tier — OpenAI provider via the official SDK: voiceover (tts) +
- * translate (Chat Completions) + prompt-gen (Responses API) submodules.
- * Registers all three in onInit.
+ * translate (Chat Completions) + prompt-gen (Responses API) + image (Images
+ * API) submodules. Registers all four in onInit; image with `default: false`,
+ * so openai is never the image default.
  *
  * @see README.md
  */
 import { createPlugin } from "../../config";
 import { registryPlugin } from "../registry";
 import { createOpenaiApi } from "./api";
+import { createImageHandler } from "./image/handler";
 import { createPromptGenHandler } from "./prompt-gen/handler";
 import { createOpenaiState } from "./state";
 import { createTranslateHandler } from "./translate/handler";
@@ -19,11 +21,13 @@ const defaultConfig: Config = {
   models: { tts: "gpt-4o-mini-tts", chat: "gpt-4o-mini" },
   timeoutMs: 60_000,
   promptGenTimeoutMs: 900_000,
+  imageTimeoutMs: 300_000,
+  imagePriceOverrides: {},
   priceOverrides: {}
 };
 
 /**
- * openai — Complex tier provider plugin. Depends on registry (onInit registration ×3).
+ * openai — Complex tier provider plugin. Depends on registry (onInit registration ×4).
  * Complex tier. Emits no events.
  *
  * @see README.md
@@ -34,7 +38,8 @@ export const openaiPlugin = createPlugin("openai", {
   createState: createOpenaiState,
   api: createOpenaiApi,
   /**
-   * Registers the OpenAI voiceover/translate/prompt-gen handlers with the registry.
+   * Registers the OpenAI voiceover/translate/prompt-gen/image handlers with the registry;
+   * image with `default: false`, so a build item with no provider never lands on the paid API.
    *
    * @param ctx - Plugin context (registry access via ctx.require).
    */
@@ -43,5 +48,6 @@ export const openaiPlugin = createPlugin("openai", {
     registry.register("voiceover", "openai", createTtsHandler(ctx));
     registry.register("translate", "openai", createTranslateHandler(ctx));
     registry.register("prompt-gen", "openai", createPromptGenHandler(ctx));
+    registry.register("image", "openai", createImageHandler(ctx), { default: false });
   }
 });

@@ -1,9 +1,18 @@
 /**
- * @file openai bundled price table — data module (USD per M tokens / M
- * characters by model) + shared cost math: chat and tts cost, and the
- * cache-aware cost of a prompt-gen answer.
+ * @file openai bundled price tables — data module (USD per M tokens / M
+ * characters by model) + shared cost math: chat and tts cost, the
+ * cache-aware cost of a prompt-gen answer, and the image cost from usage.
  */
-import type { ModelPrice, OpenaiContext, PriceTable } from "./types";
+import { TerminalProviderError } from "./errors";
+import { BAD_REQUEST } from "./image/models";
+import type {
+  ImagePrice,
+  ImagePriceTable,
+  ModelPrice,
+  OpenaiContext,
+  OpenaiImageUsage,
+  PriceTable
+} from "./types";
 
 /**
  * Token counts of one request, split by how each is priced.
@@ -201,4 +210,141 @@ export function cacheAwareCostUsd(
     tokens.cacheWrites12h * write12h;
   const outputUsd = tokens.output * output;
   return (inputUsd * tier.input + outputUsd * tier.output) / PER_MILLION;
+}
+
+/**
+ * Token counts of one image answer, split by how each is priced.
+ */
+export type ImageTokens = {
+  /** Input text tokens (the prompt). */
+  textIn: number;
+  /** Input image tokens (refs and markup). */
+  imageIn: number;
+  /** Output text tokens. */
+  textOut: number;
+  /** Output image tokens. */
+  imageOut: number;
+};
+
+/**
+ * Bundled image prices by the sent model id; merged with
+ * `config.imagePriceOverrides` at first use. `gpt-image-2.6-sunburst` is the
+ * only GPT Image model the key sees. The estimate is a budget upper bound per
+ * image: medium (0.15) is above the highest of 41 measured medium calls
+ * (0.133); high and auto are a guess (output about 4x medium).
+ */
+export const bundledImagePrices = {
+  "gpt-image-2.6-sunburst": {
+    textInPerM: 5,
+    imageInPerM: 8,
+    textOutPerM: 10,
+    imageOutPerM: 30,
+    estimateUsd: { low: 0.15, medium: 0.15, high: 0.35, auto: 0.35 }
+  }
+} satisfies ImagePriceTable;
+
+/**
+ * Resolves the effective image price table for `ctx`: the bundled table with
+ * each row merged field by field with `config.imagePriceOverrides` (an
+ * `estimateUsd` override replaces the whole estimate), computed once and
+ * cached on `ctx.state.imagePrices`.
+ *
+ * @param ctx - The openai plugin context.
+ * @returns The effective image price table.
+ */
+export function getImagePrices(ctx: OpenaiContext): ImagePriceTable {
+  if (ctx.state.imagePrices !== null) return ctx.state.imagePrices;
+  const merged: ImagePriceTable = {};
+  for (const [model, price] of Object.entries(bundledImagePrices)) {
+    merged[model] = { ...price, ...ctx.config.imagePriceOverrides[model] };
+  }
+  ctx.state.imagePrices = merged;
+  return merged;
+}
+
+/**
+ * Looks up the prices of an image model.
+ *
+ * @param ctx - The openai plugin context.
+ * @param model - The sent model id.
+ * @returns The model's prices.
+ * @throws {TerminalProviderError} A 400 when the model has no price row.
+ */
+export function imagePriceOf(ctx: OpenaiContext, model: string): ImagePrice {
+  const price = getImagePrices(ctx)[model];
+  if (price === undefined) {
+    throw new TerminalProviderError(
+      `[ai] openai image model "${model}" has no price.\n  Add its row to bundledImagePrices.`,
+      BAD_REQUEST
+    );
+  }
+  return price;
+}
+
+/**
+ * The budget upper bound of one image: a fixed amount by quality. A
+ * token-based estimate would need the size of every ref in image tokens,
+ * which is unknown before the call.
+ *
+ * @param ctx - The openai plugin context.
+ * @param model - The sent model id.
+ * @param quality - The quality sent.
+ * @returns The estimate in US dollars.
+ * @throws {TerminalProviderError} A 400 when the model has no price row.
+ */
+export function estimateImageUsd(
+  ctx: OpenaiContext,
+  model: string,
+  quality: keyof ImagePrice["estimateUsd"]
+): number {
+  return imagePriceOf(ctx, model).estimateUsd[quality];
+}
+
+/**
+ * Splits an answer's usage by price kind. A missing count is 0, and without
+ * `output_tokens_details` every output token is an image token.
+ *
+ * @param usage - The answer's usage.
+ * @returns The token counts by kind.
+ * @example
+ * ```ts
+ * imageTokensOf({ output_tokens: 1000 }); // => { textIn: 0, imageIn: 0, textOut: 0, imageOut: 1000 }
+ * ```
+ */
+export function imageTokensOf(usage: OpenaiImageUsage): ImageTokens {
+  const textIn = usage.input_tokens_details?.text_tokens ?? 0;
+  const imageIn = usage.input_tokens_details?.image_tokens ?? 0;
+  const details = usage.output_tokens_details;
+  if (details === undefined) {
+    return { textIn, imageIn, textOut: 0, imageOut: usage.output_tokens ?? 0 };
+  }
+  return {
+    textIn,
+    imageIn,
+    textOut: details.text_tokens ?? 0,
+    imageOut: details.image_tokens ?? 0
+  };
+}
+
+/**
+ * The actual cost of an image answer: its tokens by kind at the model's
+ * per-million rates. The formula research2 used on 41 real calls.
+ *
+ * @param price - The model's prices.
+ * @param usage - The answer's usage.
+ * @returns The cost in US dollars.
+ * @example
+ * ```ts
+ * imageCostUsd(price, { output_tokens: 1000 }); // => 0.03
+ * ```
+ */
+export function imageCostUsd(price: ImagePrice, usage: OpenaiImageUsage): number {
+  const tokens = imageTokensOf(usage);
+  return (
+    (tokens.textIn * price.textInPerM +
+      tokens.imageIn * price.imageInPerM +
+      tokens.textOut * price.textOutPerM +
+      tokens.imageOut * price.imageOutPerM) /
+    PER_MILLION
+  );
 }
