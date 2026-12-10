@@ -2,6 +2,7 @@
  * @file fal image prices — USD per image; root `prices.ts` adds the `image:` prefix.
  */
 import { missingPriceError } from "../prices";
+import type { ImageAlias } from "./models";
 
 /**
  * Bundled USD-per-image prices by `<alias>` or `<alias>@<resolution>`, from the
@@ -47,7 +48,7 @@ const GPT_QUALITY_FACTORS: Readonly<Record<string, number>> = { xhigh: 1.78, max
 const MICRO_DOLLARS = 1_000_000;
 
 /** The aliases whose price scales by `params.quality`: 2.6 keeps 2.5's ratios (fal table, 2026-12-09). */
-const GPT_ALIASES: ReadonlySet<string> = new Set(["gpt-image-2.5", "gpt-image-2.6"]);
+const GPT_ALIASES: ReadonlySet<string> = new Set<ImageAlias>(["gpt-image-2.5", "gpt-image-2.6"]);
 
 /**
  * Price factor of `params.quality` for a model: {@link GPT_QUALITY_FACTORS}
