@@ -27,7 +27,13 @@ export const imagePrices: Readonly<Record<string, number>> = {
   // fal 2.6 token table (2026-12-09): 1920x1072 high ≈ 0.039 of image output; refs and
   // reasoning tokens come on top, so the 2.5 prices are kept as the upper bound.
   "gpt-image-2.6": 0.05,
-  "gpt-image-2.6@2K": 0.06
+  "gpt-image-2.6@2K": 0.06,
+  // Budget upper bounds above the measured 0.098 at 2K (fal bills the real cost, read from `usage.cost`).
+  // 4K and 8K are a guess from fal's note that the cost grows with the resolution.
+  "nano-banana-3@1K": 0.15,
+  "nano-banana-3@2K": 0.15,
+  "nano-banana-3@4K": 0.3,
+  "nano-banana-3@8K": 0.6
 };
 
 /**

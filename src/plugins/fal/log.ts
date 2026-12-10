@@ -30,8 +30,10 @@ export type RequestLogEntry = {
   prompt: string;
   /** The posted body. */
   body: Record<string, unknown>;
-  /** The uploaded files, in the order their URLs appear in the body. */
+  /** The uploaded ref files, in the order their URLs appear in `image_urls`. */
   files: readonly LocalFile[];
+  /** The markup or mask file of an image edit, logged by name in place of its URL. */
+  editFile?: LocalFile;
 };
 
 /**
@@ -76,6 +78,9 @@ const PROMPT_FIELDS: ReadonlySet<string> = new Set(["prompt", "text", "messages"
 
 /** Body field holding the ref URLs of an image request. */
 const IMAGE_URLS = "image_urls";
+
+/** Body fields holding the URL of an image edit file. */
+const EDIT_FILE_URLS: ReadonlySet<string> = new Set(["markup_image_url", "mask_url"]);
 
 /**
  * Cuts one string: an http(s) URL to host and last path segment (no query),
@@ -181,20 +186,28 @@ function imagePartCount(messages: unknown): number {
  * A chat body's `image_url` parts are logged as `image_urls`.
  *
  * @param body - The posted body.
- * @param files - The uploaded files.
+ * @param files - The uploaded ref files.
+ * @param editFile - The markup or mask file of an image edit, if any.
  * @returns The logged body.
  * @example
  * ```ts
- * loggedBody({ prompt: "p", num_images: 1 }, []); // => { num_images: 1 }
+ * loggedBody({ prompt: "p", num_images: 1 }, [], undefined); // => { num_images: 1 }
  * ```
  */
 function loggedBody(
   body: Record<string, unknown>,
-  files: readonly LocalFile[]
+  files: readonly LocalFile[],
+  editFile: LocalFile | undefined
 ): Record<string, LoggedValue> {
   const logged: Record<string, LoggedValue> = {};
   for (const [key, value] of Object.entries(body)) {
     if (PROMPT_FIELDS.has(key)) continue;
+
+    // The edit file's URL is logged as its file name, like a ref.
+    if (editFile !== undefined && EDIT_FILE_URLS.has(key)) {
+      logged[key] = path.basename(editFile.path);
+      continue;
+    }
 
     const isReferenceUrlList = key === IMAGE_URLS && Array.isArray(value);
     const item = isReferenceUrlList ? refNames(value.length, files) : loggedValue(value);
@@ -246,7 +259,7 @@ function requestLine(
     endpoint: entry.endpoint,
     ...outcomeField(outcome),
     prompt: entry.prompt,
-    body: loggedBody(entry.body, entry.files)
+    body: loggedBody(entry.body, entry.files, entry.editFile)
   };
 }
 

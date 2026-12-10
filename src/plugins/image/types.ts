@@ -74,12 +74,12 @@ export type ImageApi = {
    */
   estimate(request: ImageRequest, opts?: { provider?: string }): { usd: number };
   /**
-   * Registered image providers, in registration order (first = task default).
+   * Registered image providers, normal providers in registration order, then the `default: false` ones (first = task default).
    *
    * @returns Registered provider names for the "image" task.
    * @example
    * ```ts
-   * app.image.providers(); // => ["codex", "fal"]
+   * app.image.providers(); // => ["codex", "fal", "ark", "openai"]
    * ```
    */
   providers(): string[];

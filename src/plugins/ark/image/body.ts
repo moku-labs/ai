@@ -264,7 +264,8 @@ function checkGroupSize(
  * @param model - The image catalog row.
  * @param request - The image request (refs may still be references at estimate time).
  * @returns The checked request, defaults applied.
- * @throws {Error} The first broken rule.
+ * @throws {Error} The request has `markup` or `mask`, which ark does not take.
+ * @throws {Error} The first other broken rule.
  * @example
  * ```ts
  * checkImageRequest(resolveArkImageModel(undefined, "intl"), { prompt: "p", aspect: "1:1" });
@@ -273,8 +274,15 @@ function checkGroupSize(
  */
 export function checkImageRequest(
   model: ArkImageModel,
-  request: Pick<ImageRequest, "refs" | "params" | "aspect">
+  request: Pick<ImageRequest, "refs" | "params" | "aspect" | "markup" | "mask">
 ): CheckedImageRequest {
+  // Ark has no edit mask: refuse rather than drop the file and draw the whole frame.
+  if (request.markup !== undefined || request.mask !== undefined) {
+    throw new Error(
+      '[ai] ark image does not take input.markup or input.mask.\n  Use provider "fal" with model "gpt-image-2.6".'
+    );
+  }
+
   // Counts first: the refs, then the group they share the limit with.
   const referenceCount = request.refs?.length ?? 0;
   checkReferenceCount(model, referenceCount);

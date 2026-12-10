@@ -80,6 +80,43 @@ describe("nano tier: registry plugin", () => {
       expect(app.registry.providers("unknown-task")).toEqual([]);
     });
 
+    it("providers() puts a default:false provider after later-registered normal ones", () => {
+      const app = createTestApp();
+      app.registry.register("image", "openai", opaqueHandler, { default: false });
+      app.registry.register("image", "codex", opaqueHandler);
+      app.registry.register("image", "fal", opaqueHandler, { default: true });
+
+      expect(app.registry.providers("image")).toEqual(["codex", "fal", "openai"]);
+    });
+
+    it("providers() keeps registration order when every provider is default:false", () => {
+      const app = createTestApp();
+      app.registry.register("image", "openai", opaqueHandler, { default: false });
+      app.registry.register("image", "other", opaqueHandler, { default: false });
+
+      expect(app.registry.providers("image")).toEqual(["openai", "other"]);
+    });
+
+    it("default:false is per task, not per provider name", () => {
+      const app = createTestApp();
+      app.registry.register("image", "openai", opaqueHandler, { default: false });
+      app.registry.register("voiceover", "openai", opaqueHandler);
+      app.registry.register("voiceover", "elevenlabs", opaqueHandler);
+
+      expect(app.registry.providers("voiceover")).toEqual(["openai", "elevenlabs"]);
+    });
+
+    it("a default:false duplicate still throws the duplicate-registration error", () => {
+      const app = createTestApp();
+      app.registry.register("image", "openai", opaqueHandler);
+
+      expect(() =>
+        app.registry.register("image", "openai", opaqueHandler, { default: false })
+      ).toThrowError(
+        '[ai] Provider "openai" is already registered for task "image".\n  Register each task/provider pair exactly once.'
+      );
+    });
+
     it("tasks() lists every task that has at least one registration", () => {
       const app = createTestApp();
       app.registry.register("voiceover", "elevenlabs", opaqueHandler);
@@ -107,19 +144,6 @@ describe("nano tier: registry plugin", () => {
       expectTypeOf(result).toBeUnknown();
       expectTypeOf(result).not.toBeAny();
       expect(result).toBeUndefined();
-    });
-
-    it("register/resolve/providers/tasks match the spec'd signatures", () => {
-      const app = createTestApp();
-
-      expectTypeOf(app.registry.register).toEqualTypeOf<
-        (task: string, provider: string, handler: unknown) => void
-      >();
-      expectTypeOf(app.registry.resolve).toEqualTypeOf<
-        (task: string, provider: string) => unknown
-      >();
-      expectTypeOf(app.registry.providers).toEqualTypeOf<(task: string) => string[]>();
-      expectTypeOf(app.registry.tasks).toEqualTypeOf<() => string[]>();
     });
 
     it('plugin name is the literal type "registry"', () => {

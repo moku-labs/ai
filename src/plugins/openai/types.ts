@@ -43,6 +43,37 @@ export type ModelPrice = {
 };
 
 /**
+ * USD prices of one image model: per one million tokens by kind, and a fixed
+ * upper bound per image by quality, used by `estimate`.
+ *
+ * @example
+ * ```ts
+ * const sunburst: ImagePrice = {
+ *   textInPerM: 5,
+ *   imageInPerM: 8,
+ *   textOutPerM: 10,
+ *   imageOutPerM: 30,
+ *   estimateUsd: { low: 0.15, medium: 0.15, high: 0.35, auto: 0.35 }
+ * };
+ * ```
+ */
+export type ImagePrice = {
+  /** USD per 1M input text tokens. */
+  textInPerM: number;
+  /** USD per 1M input image tokens (refs and markup). */
+  imageInPerM: number;
+  /** USD per 1M output text tokens. */
+  textOutPerM: number;
+  /** USD per 1M output image tokens. */
+  imageOutPerM: number;
+  /** Budget upper bound for one image, USD, by quality. */
+  estimateUsd: Record<"low" | "medium" | "high" | "auto", number>;
+};
+
+/** Effective image price table: the sent model id to its prices. */
+export type ImagePriceTable = Record<string, ImagePrice>;
+
+/**
  * openai plugin configuration: which env var holds the API key, an optional
  * base URL override (proxies / OpenAI-compatible endpoints), default models
  * per capability, the request timeouts, and per-model price overrides.
@@ -51,7 +82,11 @@ export type ModelPrice = {
  * ```ts
  * createApp({
  *   pluginConfigs: {
- *     openai: { promptGenTimeoutMs: 1_200_000, priceOverrides: { "gpt-6-astra": { outputPerM: 45 } } }
+ *     openai: {
+ *       promptGenTimeoutMs: 1_200_000,
+ *       imageTimeoutMs: 600_000,
+ *       priceOverrides: { "gpt-6-astra": { outputPerM: 45 } }
+ *     }
  *   }
  * });
  * ```
@@ -67,6 +102,10 @@ export type Config = {
   timeoutMs: number;
   /** Request timeout for prompt-gen (reasoning calls run for minutes), ms. */
   promptGenTimeoutMs: number;
+  /** Request timeout for image calls (high quality runs for tens of seconds), ms. */
+  imageTimeoutMs: number;
+  /** Image price overrides by the sent model id, merged field by field over the bundled row; `estimateUsd` is replaced whole. */
+  imagePriceOverrides: Record<string, Partial<ImagePrice>>;
   /** Price overrides by model, merged field by field over the bundled table. */
   priceOverrides: Record<string, Partial<ModelPrice>>;
 };
@@ -383,6 +422,75 @@ export type OpenaiLocalImage = {
   hash: string;
 };
 
+/** A file of an image request: what the SDK's `toFile` returns. */
+export type OpenaiUploadable = File;
+
+/**
+ * Body of {@link OpenaiClient}'s `images.generate`, and the fields of an edit
+ * except its files. The literal unions match the SDK's params; `complexity`
+ * is not in the SDK's types, which forward every key.
+ */
+export type OpenaiImageGenerateBody = {
+  /** The sent model id. */
+  model: string;
+  /** The prompt, the negative prompt included. */
+  prompt: string;
+  /** `<width>x<height>`. */
+  size: string;
+  /** Always one image. */
+  n: 1;
+  /** Render quality. */
+  quality: "low" | "medium" | "high" | "auto";
+  /** Output container; omitted uses OpenAI's default (png). */
+  output_format?: "png" | "jpeg" | "webp";
+  /** How much detail the model puts in; omitted uses OpenAI's default. */
+  complexity?: "low" | "medium" | "high";
+  /** Background handling; omitted uses OpenAI's default. */
+  background?: "transparent" | "opaque" | "auto";
+  /** Moderation level; omitted uses OpenAI's default. */
+  moderation?: "low" | "auto";
+};
+
+/** Body of {@link OpenaiClient}'s `images.edit`: the generate fields plus the files. */
+export type OpenaiImageEditBody = OpenaiImageGenerateBody & {
+  /** The refs, in order; the first is the image edited. Sent as `image[]` parts. */
+  image: OpenaiUploadable[];
+  /** The markup overlay; not in the SDK's types, which forward every key. */
+  markup?: OpenaiUploadable;
+  /** How closely the edit keeps the refs' details. */
+  input_fidelity?: "high" | "low";
+};
+
+/** Token usage of an Images API answer. Every field is optional: proxies may send fewer. */
+export type OpenaiImageUsage = {
+  /** Breakdown of the input tokens. */
+  input_tokens_details?: { text_tokens?: number; image_tokens?: number };
+  /** All output tokens. */
+  output_tokens?: number;
+  /** Breakdown of the output tokens; absent means all of them are image tokens. */
+  output_tokens_details?: { text_tokens?: number; image_tokens?: number };
+};
+
+/** Response body returned by {@link OpenaiClient}'s `images.edit` and `images.generate`. */
+export type OpenaiImageResult = {
+  /** The images; this plugin asks for one. */
+  data?: { b64_json?: string }[];
+  /** Token usage, when reported. */
+  usage?: OpenaiImageUsage;
+};
+
+/**
+ * One image call: the endpoint and the body it takes, so the two cannot be mixed.
+ *
+ * @example
+ * ```ts
+ * const call: OpenaiImageCall = { endpoint: "generations", body: { model, prompt, size, n: 1, quality: "medium" } };
+ * ```
+ */
+export type OpenaiImageCall =
+  | { endpoint: "edits"; body: OpenaiImageEditBody }
+  | { endpoint: "generations"; body: OpenaiImageGenerateBody };
+
 /**
  * STRUCTURAL alias covering exactly the OpenAI SDK surface the handlers
  * call. Deliberately NOT the SDK's own namespace type (`import("openai").OpenAI`)
@@ -395,7 +503,8 @@ export type OpenaiLocalImage = {
  * const fakeClient: OpenaiClient = {
  *   audio: { speech: { create: async () => ({ arrayBuffer: async () => new ArrayBuffer(0) }) } },
  *   chat: { completions: { create: async () => ({ choices: [] }) } },
- *   responses: { create: async () => ({ status: "completed", output: [] }) }
+ *   responses: { create: async () => ({ status: "completed", output: [] }) },
+ *   images: { edit: async () => ({}), generate: async () => ({}) }
  * };
  * ```
  */
@@ -443,6 +552,27 @@ export type OpenaiClient = {
       options?: OpenaiCallOptions
     ): Promise<OpenaiResponse>;
   };
+  images: {
+    /**
+     * Edits the first ref guided by the other refs and the markup (multipart).
+     *
+     * @param params - The edit body, files included.
+     * @param options - Per-request options (abort signal, timeout).
+     * @returns The answer.
+     */
+    edit(params: OpenaiImageEditBody, options?: OpenaiCallOptions): Promise<OpenaiImageResult>;
+    /**
+     * Generates an image from the prompt alone (JSON).
+     *
+     * @param params - The generate body.
+     * @param options - Per-request options (abort signal, timeout).
+     * @returns The answer.
+     */
+    generate(
+      params: OpenaiImageGenerateBody,
+      options?: OpenaiCallOptions
+    ): Promise<OpenaiImageResult>;
+  };
 };
 
 /** Effective price table: model name to its per-unit USD prices. */
@@ -452,13 +582,16 @@ export type PriceTable = Record<string, Partial<ModelPrice>>;
  * openai plugin state: the lazily-created SDK client (constructed on first
  * use, not at init — no API key is needed until then), the effective
  * price table (bundled merged with `config.priceOverrides`, computed once),
- * and the reasoning items of recent prompt-gen tool turns.
+ * the image price table (same, with `config.imagePriceOverrides`), and the
+ * reasoning items of recent prompt-gen tool turns.
  */
 export type State = {
   /** Lazily-created SDK client (needs the API key — constructed on first use, not at init). */
   client: OpenaiClient | null;
   /** Effective price table (bundled merged with overrides). */
   prices: PriceTable | null;
+  /** Effective image price table (bundled merged with imagePriceOverrides), built on first use. */
+  imagePrices: ImagePriceTable | null;
   /** Reasoning items of a tool turn by its first call_id, replayed before the calls on the next request; at most 500, oldest dropped. */
   turns: Map<string, OpenaiReasoningItem[]>;
 };
@@ -501,7 +634,7 @@ export type FlaggedProviderError = FlaggedProviderErrorClass;
 
 /**
  * Domain context for the openai plugin's extracted files (api.ts, client.ts,
- * prices.ts, the three handlers). The framework's exported `PluginCtx` helper
+ * prices.ts, the four handlers). The framework's exported `PluginCtx` helper
  * gives `config`/`state`/`emit`; this plugin also needs `require` (narrowed
  * to its one dependency, `registry`) plus the `env`/`log` core APIs, which
  * `PluginCtx` intentionally omits (mock with matching structural APIs per

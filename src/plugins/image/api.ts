@@ -126,12 +126,12 @@ export function createImageApi(ctx: ImageContext): ImageApi {
       return resolveHandler(ctx, provider).estimate(request);
     },
     /**
-     * Registered image providers, in registration order (first = task default).
+     * Registered image providers, normal providers in registration order, then the `default: false` ones (first = task default).
      *
      * @returns Registered provider names for the "image" task.
      * @example
      * ```ts
-     * api.providers(); // => ["codex", "fal"]
+     * api.providers(); // => ["codex", "fal", "ark", "openai"]
      * ```
      */
     providers() {

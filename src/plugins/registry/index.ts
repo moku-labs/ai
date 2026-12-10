@@ -30,8 +30,17 @@ export type RegistryApi = {
    * @param task - Task key, e.g. "voiceover".
    * @param provider - Provider name, e.g. "elevenlabs".
    * @param handler - Opaque handler; narrowed by the owning task plugin.
+   * @param opts - Registration options.
+   * @param opts.default - `false` makes the provider sort after all others in `providers(task)`,
+   *   so it is never picked as the task default while another provider exists.
+   * @example
+   * ```ts
+   * registry.register("image", "openai", handler, { default: false });
+   * registry.register("image", "codex", handler2);
+   * registry.providers("image"); // => ["codex", "openai"]
+   * ```
    */
-  register(task: string, provider: string, handler: unknown): void;
+  register(task: string, provider: string, handler: unknown, opts?: { default?: boolean }): void;
   /**
    * Resolves a registered handler.
    *
@@ -41,10 +50,17 @@ export type RegistryApi = {
    */
   resolve(task: string, provider: string): unknown;
   /**
-   * Provider names registered for a task, in registration order.
+   * Provider names registered for a task: normal providers first, then those
+   * registered with `default: false`, each group in registration order.
    *
    * @param task - Task key.
-   * @returns Provider names, first-registered first (the task default).
+   * @returns Provider names; the first is the task default.
+   * @example
+   * ```ts
+   * registry.register("image", "openai", handler, { default: false });
+   * registry.register("image", "codex", handler2);
+   * registry.providers("image"); // => ["codex", "openai"]
+   * ```
    */
   providers(task: string): string[];
   /**
@@ -71,7 +87,10 @@ export const registryPlugin = createPlugin("registry", {
    * const state = createState();
    * ```
    */
-  createState: (): { handlers: Map<string, Map<string, unknown>> } => ({ handlers: new Map() }),
+  createState: (): {
+    handlers: Map<string, Map<string, unknown>>;
+    lastResort: Map<string, Set<string>>;
+  } => ({ handlers: new Map(), lastResort: new Map() }),
   /**
    * Builds the registry API surface.
    *
@@ -89,13 +108,15 @@ export const registryPlugin = createPlugin("registry", {
      * @param task - Task key, e.g. "voiceover".
      * @param provider - Provider name, e.g. "elevenlabs".
      * @param handler - Opaque handler (narrowed by the owning task plugin).
+     * @param opts - Registration options.
+     * @param opts.default - `false` sorts the provider after all others in `providers(task)`.
      * @throws {Error} When (task, provider) is already registered.
      * @example
      * ```ts
-     * ctx.require(registryPlugin).register("voiceover", "elevenlabs", handler);
+     * ctx.require(registryPlugin).register("image", "openai", handler, { default: false });
      * ```
      */
-    register(task: string, provider: string, handler: unknown): void {
+    register(task: string, provider: string, handler: unknown, opts?: { default?: boolean }): void {
       const taskProviders = ctx.state.handlers.get(task) ?? new Map<string, unknown>();
       if (taskProviders.has(provider)) {
         throw new Error(
@@ -104,6 +125,10 @@ export const registryPlugin = createPlugin("registry", {
       }
       taskProviders.set(provider, handler);
       ctx.state.handlers.set(task, taskProviders);
+      if (opts?.default === false) {
+        const last = ctx.state.lastResort.get(task) ?? new Set<string>();
+        ctx.state.lastResort.set(task, last.add(provider));
+      }
     },
     /**
      * Resolves a registered handler or undefined.
@@ -120,17 +145,20 @@ export const registryPlugin = createPlugin("registry", {
       return ctx.state.handlers.get(task)?.get(provider);
     },
     /**
-     * Provider names registered for a task, in registration order.
+     * Provider names registered for a task: normal providers first, then those
+     * registered with `default: false`, each group in registration order.
      *
      * @param task - Task key.
-     * @returns Provider names, first-registered first (the task default).
+     * @returns Provider names; the first is the task default.
      * @example
      * ```ts
      * registry.providers("voiceover");
      * ```
      */
     providers(task: string): string[] {
-      return [...(ctx.state.handlers.get(task)?.keys() ?? [])];
+      const names = [...(ctx.state.handlers.get(task)?.keys() ?? [])];
+      const last = ctx.state.lastResort.get(task);
+      return [...names.filter(n => !last?.has(n)), ...names.filter(n => last?.has(n))];
     },
     /**
      * All registered task names.

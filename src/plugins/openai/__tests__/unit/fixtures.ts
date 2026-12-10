@@ -13,6 +13,9 @@ import type {
   OpenaiChatRequestBody,
   OpenaiClient,
   OpenaiContext,
+  OpenaiImageEditBody,
+  OpenaiImageGenerateBody,
+  OpenaiImageResult,
   OpenaiResponse,
   OpenaiResponsesRequestBody,
   OpenaiResponseUsage,
@@ -28,6 +31,8 @@ export const FIXTURE_CONFIG: Config = {
   models: { tts: "gpt-4o-mini-tts", chat: "gpt-4o-mini" },
   timeoutMs: 60_000,
   promptGenTimeoutMs: 900_000,
+  imageTimeoutMs: 300_000,
+  imagePriceOverrides: {},
   priceOverrides: {}
 };
 
@@ -96,6 +101,7 @@ export function createFakeOpenaiContext(overrides: FakeOpenaiContextOverrides = 
   const state: State = {
     client: FAKE_NULL,
     prices: FAKE_NULL,
+    imagePrices: FAKE_NULL,
     turns: new Map(),
     ...overrides.state
   };
@@ -176,6 +182,54 @@ export function textResponse(text: string, usage?: OpenaiResponseUsage): OpenaiR
   };
 }
 
+/** One recorded `images.edit` call: the body (files included) and the per-request options. */
+export type ImageEditCall = { params: OpenaiImageEditBody; options: OpenaiCallOptions | undefined };
+/** One recorded `images.generate` call: the body and the per-request options. */
+export type ImageGenerateCall = {
+  params: OpenaiImageGenerateBody;
+  options: OpenaiCallOptions | undefined;
+};
+
+/**
+ * Usage of research2 row F17 (D-low): 338 text and 3044 image tokens in, 994
+ * image tokens out. Priced at 5 / 8 / 30 per 1M it costs 0.055862 USD.
+ */
+export const IMAGE_USAGE: NonNullable<OpenaiImageResult["usage"]> = {
+  input_tokens_details: { text_tokens: 338, image_tokens: 3044 },
+  output_tokens: 994,
+  output_tokens_details: { text_tokens: 0, image_tokens: 994 }
+};
+
+/** The bytes the fake image answers carry. */
+export const IMAGE_BYTES = [1, 2, 3];
+
+/**
+ * Builds an Images API answer with one base64 image and `usage`.
+ *
+ * @param usage - The usage to report; {@link IMAGE_USAGE} by default.
+ * @returns The answer.
+ * @example
+ * ```ts
+ * imageAnswer(); // => { data: [{ b64_json: "AQID" }], usage: { … } }
+ * ```
+ */
+export function imageAnswer(usage: OpenaiImageResult["usage"] = IMAGE_USAGE): OpenaiImageResult {
+  return { data: [{ b64_json: Buffer.from(IMAGE_BYTES).toString("base64") }], usage };
+}
+
+/**
+ * Builds an Images API answer with one base64 image and no `usage`.
+ *
+ * @returns The answer.
+ * @example
+ * ```ts
+ * imageAnswerWithoutUsage(); // => { data: [{ b64_json: "AQID" }] }
+ * ```
+ */
+export function imageAnswerWithoutUsage(): OpenaiImageResult {
+  return { data: [{ b64_json: Buffer.from(IMAGE_BYTES).toString("base64") }] };
+}
+
 /** Overrides accepted by {@link createFakeOpenaiClient}. */
 export type FakeOpenaiClientOverrides = {
   speechResult?: OpenaiSpeechResult;
@@ -184,6 +238,10 @@ export type FakeOpenaiClientOverrides = {
   chatImpl?: OpenaiClient["chat"]["completions"]["create"];
   responsesResult?: OpenaiResponse;
   responsesImpl?: OpenaiClient["responses"]["create"];
+  /** The answer of both image endpoints; {@link imageAnswer} by default. */
+  imageResult?: OpenaiImageResult;
+  /** Replaces both image endpoints, e.g. to throw. */
+  imageImpl?: (options: OpenaiCallOptions | undefined) => Promise<OpenaiImageResult>;
 };
 
 /**
@@ -204,7 +262,11 @@ export function createFakeOpenaiClient(overrides: FakeOpenaiClientOverrides = {}
   speechCalls: SpeechCreateCall[];
   chatCalls: ChatCreateCall[];
   responsesCalls: ResponsesCreateCall[];
+  imageEditCalls: ImageEditCall[];
+  imageGenerateCalls: ImageGenerateCall[];
 } {
+  const imageEditCalls: ImageEditCall[] = [];
+  const imageGenerateCalls: ImageGenerateCall[] = [];
   const speechCalls: SpeechCreateCall[] = [];
   const chatCalls: ChatCreateCall[] = [];
   const responsesCalls: ResponsesCreateCall[] = [];
@@ -240,8 +302,27 @@ export function createFakeOpenaiClient(overrides: FakeOpenaiClientOverrides = {}
         if (overrides.responsesImpl) return overrides.responsesImpl(params, options);
         return overrides.responsesResult ?? textResponse("ok");
       }
+    },
+    images: {
+      edit: async (params, options) => {
+        imageEditCalls.push({ params, options });
+        if (overrides.imageImpl) return overrides.imageImpl(options);
+        return overrides.imageResult ?? imageAnswer();
+      },
+      generate: async (params, options) => {
+        imageGenerateCalls.push({ params, options });
+        if (overrides.imageImpl) return overrides.imageImpl(options);
+        return overrides.imageResult ?? imageAnswer();
+      }
     }
   };
 
-  return { client, speechCalls, chatCalls, responsesCalls };
+  return {
+    client,
+    speechCalls,
+    chatCalls,
+    responsesCalls,
+    imageEditCalls,
+    imageGenerateCalls
+  };
 }

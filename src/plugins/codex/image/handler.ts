@@ -20,6 +20,19 @@ import { buildImagePrompt } from "./prompt";
 const DEFAULT_MIME = "image/png";
 
 /**
+ * Refuses a request that carries `markup` or `mask`: codex would ignore the file.
+ *
+ * @param request - The image request.
+ * @throws {TerminalProviderError} When `markup` or `mask` is set.
+ */
+function refuseMarkupAndMask(request: ImageRequest): void {
+  if (request.markup === undefined && request.mask === undefined) return;
+  throw new TerminalProviderError(
+    '[ai] codex image does not take input.markup or input.mask.\n  Use provider "fal" with model "gpt-image-2.6".'
+  );
+}
+
+/**
  * Model for `request`: its own `model`, else `config.model`.
  *
  * @param ctx - Plugin context (for `config.model`).
@@ -101,6 +114,7 @@ export function createImageHandler(ctx: CodexContext): ImageHandler {
      * @throws {Error} When the model has no price.
      */
     estimate(request: ImageRequest): { usd: number } {
+      refuseMarkupAndMask(request);
       return { usd: priceOf(ctx, resolveModel(ctx, request)) };
     },
     /**
@@ -111,10 +125,11 @@ export function createImageHandler(ctx: CodexContext): ImageHandler {
      * @param opts.signal - Abort signal; aborting kills codex and rethrows its reason.
      * @returns The generated image, its MIME type, price and meta.
      * @throws {PromptGenUnavailableError} CLI missing ("missing"), not logged in ("auth") or out of plan or rate limit ("limit"); the runner treats it as terminal.
-     * @throws {TerminalProviderError} Any other non-zero exit, or no image written.
+     * @throws {TerminalProviderError} `markup` or `mask` set; any other non-zero exit, or no image written.
      * @throws {RetryableProviderError} With kind "timeout" after `timeoutMs`.
      */
     async execute(request: ImageRequest, opts: { signal?: AbortSignal }): Promise<ImageResult> {
+      refuseMarkupAndMask(request);
       const model = resolveModel(ctx, request);
       const costUsd = priceOf(ctx, model);
       const dir = await createCallDirectory(ctx.config.workDir);
