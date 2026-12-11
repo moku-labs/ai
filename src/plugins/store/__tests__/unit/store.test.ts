@@ -1,4 +1,5 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it } from "vitest";
@@ -35,7 +36,7 @@ function malformedError(hash: string): string {
 describe("store unit", () => {
   describe("state", () => {
     it("starts with rootEnsured false", () => {
-      expect(createStoreState()).toEqual({ rootEnsured: false });
+      expect(createStoreState()).toEqual({ rootEnsured: false, readDirectories: [] });
     });
   });
 
@@ -150,6 +151,100 @@ describe("store unit", () => {
     it("gc is a no-op returning zero counts when the root dir was never created", async () => {
       const result = await api.gc(new Set());
       expect(result).toEqual({ removed: 0, bytesFreed: 0 });
+    });
+  });
+
+  describe("read directories", () => {
+    let ctx: Awaited<ReturnType<typeof createTestCtx>>;
+    let api: StoreApi;
+    let disk: string;
+
+    beforeEach(async () => {
+      ctx = await createTestCtx();
+      api = createStoreApi({ config: ctx.config, state: ctx.state });
+      disk = path.join(ctx.dir, "disk-store");
+    });
+
+    afterEach(async () => {
+      await ctx.cleanup();
+    });
+
+    /** Puts bytes through a second store rooted at the read directory. */
+    async function putOnDisk(text: string): Promise<string> {
+      const diskApi = createStoreApi({
+        config: { dir: disk, algo: "sha256" },
+        state: createStoreState()
+      });
+      const result = await diskApi.put(new TextEncoder().encode(text));
+      return result.hash;
+    }
+
+    it("resolves pathOf, has and read from a read directory when dir lacks the object", async () => {
+      const hash = await putOnDisk("archived");
+      expect(await api.has(hash)).toBe(false);
+
+      api.setReadDirectories([disk]);
+
+      expect(api.pathOf(hash)).toBe(path.join(disk, hash.slice(0, 2), hash));
+      expect(await api.has(hash)).toBe(true);
+      expect(new TextDecoder().decode(await api.read(hash))).toBe("archived");
+    });
+
+    it("prefers dir over a read directory that holds the same object", async () => {
+      const hash = await putOnDisk("both");
+      await api.put(new TextEncoder().encode("both"));
+      api.setReadDirectories([disk]);
+
+      expect(api.pathOf(hash)).toBe(path.join(ctx.config.dir, hash.slice(0, 2), hash));
+    });
+
+    it("skips a missing read directory and sees it again once it is back, with no restart", async () => {
+      const hash = await putOnDisk("unplugged");
+      const moved = `${disk}-away`;
+      await rename(disk, moved);
+      api.setReadDirectories([disk]);
+
+      expect(await api.has(hash)).toBe(false);
+      expect(() => api.pathOf(hash)).toThrow("Store object not found");
+      await expect(api.read(hash)).rejects.toThrow("Store object not found");
+
+      await rename(moved, disk);
+      expect(await api.has(hash)).toBe(true);
+    });
+
+    it("writes with put to dir only, even when a read directory holds the object", async () => {
+      const hash = await putOnDisk("again");
+      api.setReadDirectories([disk]);
+
+      const result = await api.put(new TextEncoder().encode("again"));
+
+      expect(result).toMatchObject({ hash, existed: false });
+      expect(result.path).toBe(path.join(ctx.config.dir, hash.slice(0, 2), hash));
+    });
+
+    it("never sweeps a read directory with gc", async () => {
+      const hash = await putOnDisk("kept on disk");
+      api.setReadDirectories([disk]);
+
+      await api.gc(new Set());
+
+      expect(existsSync(path.join(disk, hash.slice(0, 2), hash))).toBe(true);
+    });
+
+    it("refuses a corrupt copy in a read directory", async () => {
+      const hash = await putOnDisk("good");
+      await writeFile(path.join(disk, hash.slice(0, 2), hash), "bad");
+      api.setReadDirectories([disk]);
+
+      await expect(api.read(hash)).rejects.toThrow("integrity check failed");
+    });
+
+    it("replaces the list on each call; [] turns it off", async () => {
+      const hash = await putOnDisk("off");
+      api.setReadDirectories([disk]);
+      api.setReadDirectories([]);
+
+      expect(await api.has(hash)).toBe(false);
     });
   });
 

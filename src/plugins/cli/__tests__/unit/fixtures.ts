@@ -240,6 +240,7 @@ export function createFakeCommandContext(overrides: FakeCommandContextOverrides 
     read: (): Promise<Uint8Array> => Promise.resolve(new Uint8Array()),
     hashOf: vi.fn(),
     gc: vi.fn(),
+    setReadDirectories: vi.fn(),
     ...overrides.store
   };
 

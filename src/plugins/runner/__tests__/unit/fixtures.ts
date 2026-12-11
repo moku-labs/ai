@@ -327,6 +327,7 @@ export function createFakeRunnerContext(
     pathOf: (): string => "/fake-store/hash-1",
     read: async (): Promise<Uint8Array> => new Uint8Array(),
     hashOf: (): string => "hash-1",
+    setReadDirectories: (): void => undefined,
     gc: async (): Promise<{ removed: number; bytesFreed: number }> => ({
       removed: 0,
       bytesFreed: 0

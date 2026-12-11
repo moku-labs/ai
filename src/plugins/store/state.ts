@@ -4,7 +4,7 @@
 import type { State } from "./types";
 
 /**
- * Creates initial store state (root dir not yet verified).
+ * Creates initial store state (root dir not yet verified, no read-only roots).
  *
  * @returns Initial store state.
  * @example
@@ -13,5 +13,5 @@ import type { State } from "./types";
  * ```
  */
 export function createStoreState(): State {
-  return { rootEnsured: false };
+  return { rootEnsured: false, readDirectories: [] };
 }

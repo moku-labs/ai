@@ -20,16 +20,19 @@ export type Config = {
 
 /**
  * Store plugin state — memoizes whether the CAS root directory has already
- * been verified/created, so repeated `put` calls skip redundant `mkdir`s.
+ * been verified/created, so repeated `put` calls skip redundant `mkdir`s, and
+ * holds the read-only directories set by `setReadDirectories`.
  *
  * @example
  * ```ts
- * const state: State = { rootEnsured: false };
+ * const state: State = { rootEnsured: false, readDirectories: [] };
  * ```
  */
 export type State = {
   /** Memoized "root dir verified/created" flag — lazy ensure on first write. */
   rootEnsured: boolean;
+  /** CAS roots read after `dir`, in order: `pathOf`, `has` and `read` fall back to them. */
+  readDirectories: readonly string[];
 };
 
 /**
@@ -126,6 +129,23 @@ export type StoreApi = {
    * ```
    */
   read(hash: string): Promise<Uint8Array>;
+  /**
+   * Set the read-only CAS roots searched after `dir`, in order, by `pathOf`,
+   * `has` and `read`. `put` and `gc` never touch them: new objects always land
+   * in `dir`, and a sweep removes only from `dir`. A root that is missing or
+   * cannot be read (an unplugged disk) is skipped on every call, so plugging
+   * it back needs no restart. Replaces the previous list; `[]` turns it off.
+   *
+   * @param directories - CAS roots laid out like `dir` (`{root}/{hash[0..2]}/{hash}`).
+   * @example
+   * ```ts
+   * // An app with an archive disk: hot objects on the laptop, archived ones on the disk
+   * ctx.store.setReadDirectories(["/Volumes/StudioArchive/studio/.moku/store"]);
+   * ctx.store.pathOf(archivedHash); // "/Volumes/StudioArchive/studio/.moku/store/ab/ab12…"
+   * await ctx.store.put(bytes); // still written under ".moku/store"
+   * ```
+   */
+  setReadDirectories(directories: readonly string[]): void;
   /**
    * Compute the CAS hash of content without writing it (planning-time identity).
    *

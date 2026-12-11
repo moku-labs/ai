@@ -21,7 +21,7 @@ const SHA256_HEX_PATTERN = /^[0-9a-f]{64}$/;
  *
  * @example
  * ```ts
- * const context: StoreContext = { config: { dir: ".moku/store", algo: "sha256" }, state: { rootEnsured: false } };
+ * const context: StoreContext = { config: { dir: ".moku/store", algo: "sha256" }, state: { rootEnsured: false, readDirectories: [] } };
  * ```
  */
 type StoreContext = {
@@ -300,9 +300,30 @@ async function gcShard(shardDirectory: string, keep: ReadonlySet<string>): Promi
  */
 function pathOf(context: StoreContext, hash: string): string {
   assertValidHash(hash);
-  const finalPath = finalPathFor(context.config.dir, hash);
-  if (!existsSync(finalPath)) throw notFoundError(hash);
+  const finalPath = locate(context, hash);
+  if (finalPath === undefined) throw notFoundError(hash);
   return finalPath;
+}
+
+/**
+ * Finds the object of a hash: in `dir` first, then in each read-only root in
+ * order. A root that is missing or unreadable (an unplugged disk) counts as
+ * not having it, so the next call sees it again once it is back.
+ *
+ * @param context - Store context (config + state).
+ * @param hash - A validated content hash.
+ * @returns The path of the first copy found, or `undefined`.
+ * @example
+ * ```ts
+ * locate(context, hash); // ".moku/store/ab/ab12…" or "/Volumes/Disk/.moku/store/ab/ab12…"
+ * ```
+ */
+function locate(context: StoreContext, hash: string): string | undefined {
+  for (const root of [context.config.dir, ...context.state.readDirectories]) {
+    const finalPath = finalPathFor(root, hash);
+    if (existsSync(finalPath)) return finalPath;
+  }
+  return undefined;
 }
 
 /**
@@ -318,7 +339,8 @@ function pathOf(context: StoreContext, hash: string): string {
  */
 async function has(context: StoreContext, hash: string): Promise<boolean> {
   assertValidHash(hash);
-  return pathExists(finalPathFor(context.config.dir, hash));
+  if (await pathExists(finalPathFor(context.config.dir, hash))) return true;
+  return locate(context, hash) !== undefined;
 }
 
 /**
@@ -358,8 +380,10 @@ async function put(context: StoreContext, content: Uint8Array): Promise<PutResul
  */
 async function read(context: StoreContext, hash: string): Promise<Uint8Array> {
   assertValidHash(hash);
-  const finalPath = finalPathFor(context.config.dir, hash);
-  if (!(await pathExists(finalPath))) throw notFoundError(hash);
+  const finalPath = (await pathExists(finalPathFor(context.config.dir, hash)))
+    ? finalPathFor(context.config.dir, hash)
+    : locate(context, hash);
+  if (finalPath === undefined) throw notFoundError(hash);
 
   const handle = await open(finalPath, "r");
   let content: Uint8Array;
@@ -477,12 +501,26 @@ export function createStoreApi(context: StoreContext): StoreApi {
    */
   const boundGc = (keep: ReadonlySet<string>): Promise<GcResult> => gc(context, keep);
 
+  /**
+   * Sets the read-only CAS roots searched after `dir`, bound to this API's store context.
+   *
+   * @param directories - The roots, in search order.
+   * @example
+   * ```ts
+   * api.setReadDirectories(["/Volumes/StudioArchive/studio/.moku/store"]);
+   * ```
+   */
+  const boundSetReadDirectories = (directories: readonly string[]): void => {
+    context.state.readDirectories = [...directories];
+  };
+
   return {
     put: boundPut,
     has: boundHas,
     pathOf: boundPathOf,
     read: boundRead,
     hashOf: hashOfContent,
-    gc: boundGc
+    gc: boundGc,
+    setReadDirectories: boundSetReadDirectories
   };
 }
