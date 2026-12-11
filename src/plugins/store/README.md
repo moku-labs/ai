@@ -112,6 +112,21 @@ Sweeps the CAS and removes every object whose hash is not in the keep-set. In-fl
 const { removed, bytesFreed } = await ctx.store.gc(new Set(liveHashes));
 ```
 
+### `setReadDirectories(directories: readonly string[]): void`
+
+Sets the read-only CAS roots that `pathOf`, `has` and `read` search after `dir`, in order. Use it for an archive disk: hot objects stay in `dir`, archived ones are read from the disk with no change at any call site.
+
+- **Params:** `directories` — roots laid out like `dir` (`{root}/{hash[0..2]}/{hash}`). Replaces the previous list; `[]` turns it off. Default: `[]`.
+- **Writes stay local:** `put` writes to `dir` only, and its dedup looks at `dir` only, so putting an object that exists only in a read directory copies it into `dir`. `gc` sweeps `dir` only and never touches a read directory.
+- **Unplugged disk:** a root that is missing or unreadable counts as not having the object, on every call. Plugging it back needs no restart. Nothing is cached.
+- **Integrity:** `read` re-hashes a copy from a read directory like any other.
+- **Why a method, not config:** the store is a Core plugin; `createApp` cannot set its config, so the app sets the roots at start.
+
+```ts
+ctx.store.setReadDirectories(["/Volumes/StudioArchive/studio/.moku/store"]);
+ctx.store.pathOf(archivedHash); // "/Volumes/StudioArchive/studio/.moku/store/ab/ab12…"
+```
+
 ## Events
 
 None. The store emits no events and listens to none — it is a pure API surface (core plugins in this framework expose `ctx.*` APIs; event traffic belongs to regular plugins such as the runner).
