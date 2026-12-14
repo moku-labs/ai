@@ -1,6 +1,7 @@
 /**
  * @file openai image models — the one GPT Image model the key sees, its
- * short alias, and the size each supported aspect ratio is sent as.
+ * short alias, and the size each supported aspect ratio is sent as at each
+ * resolution.
  */
 import { TerminalProviderError } from "../errors";
 
@@ -26,6 +27,31 @@ export const IMAGE_SIZES: ReadonlyMap<string, string> = new Map([
   ["1:1", "1088x1088"],
   ["3:4", "1440x1920"],
   ["4:3", "1920x1440"]
+]);
+
+/**
+ * Size sent per aspect ratio at resolution 2K, copied from fal's GPT Image
+ * 2.6 table (`GPT_2K_SIZES`). Not verified by a paid call on the direct API.
+ */
+export const IMAGE_2K_SIZES: ReadonlyMap<string, string> = new Map([
+  ["9:16", "1152x2048"],
+  ["16:9", "2048x1152"],
+  ["1:1", "2048x2048"],
+  ["3:4", "1536x2048"],
+  ["4:3", "2048x1536"]
+]);
+
+/**
+ * The size table of each accepted `params.resolution`, as fal's GPT Image
+ * 2.6 row maps it: `2K` has its own sizes; `1080`, `1K` and `4K` send the
+ * 1080 sizes (fal ignores `1K` and `4K` for GPT Image). A number is read as
+ * its text, so `1080` works too.
+ */
+export const IMAGE_SIZES_BY_RESOLUTION: ReadonlyMap<string, ReadonlyMap<string, string>> = new Map([
+  ["1080", IMAGE_SIZES],
+  ["2K", IMAGE_2K_SIZES],
+  ["1K", IMAGE_SIZES],
+  ["4K", IMAGE_SIZES]
 ]);
 
 /** The aspect used when a request has none (the image contract's rule). */

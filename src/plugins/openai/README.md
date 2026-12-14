@@ -288,8 +288,8 @@ with status 400, thrown by `estimate` and by `execute` before the key or any fil
 | `refs` | `image` (`image[]` parts) | With refs: `POST /v1/images/edits` (multipart). Without: `POST /v1/images/generations` (JSON). More than 16 refs is refused. |
 | `markup` | `markup` (file) | Edits only. |
 | `aspect` | `size` | See the sizes table. Absent: `9:16`. |
-| `params.resolution` | none | `"1080"`, the number `1080`, or absent. Anything else is refused. |
-| `params.quality` | `quality` | `low`, `medium`, `high`, `auto`. Absent: `medium`. |
+| `params.resolution` | `size` | `"1080"` (or the number `1080`), `"2K"`, `"1K"`, `"4K"`, or absent. The same set fal's `gpt-image-2.6` row takes. Anything else is refused. |
+| `params.quality` | `quality` | `low`, `medium`, `high`, `xhigh`, `max`, `auto` (fal's `GPT_QUALITIES`). Absent: `medium`. |
 | `params.output_format` | `output_format` | `png`, `jpeg`, `webp`. Absent: not sent. |
 | `params.complexity` | `complexity` | `low`, `medium`, `high`. Absent: not sent. |
 | `params.background` | `background` | `transparent`, `opaque`, `auto`. Absent: not sent. |
@@ -298,16 +298,22 @@ with status 400, thrown by `estimate` and by `execute` before the key or any fil
 | other `params` keys | none | Never sent. |
 | always | `n: 1` | |
 
-Sizes, copied from fal's GPT Image 2.6 table. With a `markup` the size is still sent from this
-table: the caller makes the markup the same size as `refs[0]`.
+Sizes, copied from fal's GPT Image 2.6 tables (`GPT_26_1080_SIZES`, `GPT_2K_SIZES`), so a build
+file moves from fal to openai with the same params. `1K` and `4K` send the 1080 size, as fal does
+(it ignores both for GPT Image). With a `markup` the size is still sent from this table: the
+caller makes the markup the same size as `refs[0]`.
 
-| aspect | size |
-|---|---|
-| `9:16` | `1088x1920` |
-| `16:9` | `1920x1088` |
-| `1:1` | `1088x1088` |
-| `3:4` | `1440x1920` |
-| `4:3` | `1920x1440` |
+| aspect | `1080`, `1K`, `4K`, absent | `2K` |
+|---|---|---|
+| `9:16` | `1088x1920` | `1152x2048` |
+| `16:9` | `1920x1088` | `2048x1152` |
+| `1:1` | `1088x1088` | `2048x2048` |
+| `3:4` | `1440x1920` | `1536x2048` |
+| `4:3` | `1920x1440` | `2048x1536` |
+
+**Not verified on the direct API:** `2K` sizes and the qualities `xhigh` and `max`. No paid call
+has sent them; research2 (2026-12-09) tested only `medium` at `1088x1920`. They are copied from
+fal so the params match; OpenAI may refuse them with a 400.
 
 **Markup, and why not mask.** `markup` is a transparent PNG with annotations only (circles,
 arrows), the same size as `refs[0]`. It guides the edit of `refs[0]`, so it needs a ref. Three
@@ -327,9 +333,10 @@ runner estimates the unresolved form. `execute` refuses it before the key is rea
 `[ai] openai image got an unresolved reference.`
 
 **Estimate and cost** (`prices.ts`). `estimate` is a fixed upper bound by quality: `low` and
-`medium` 0.15, `high` and `auto` 0.35 USD. Medium 0.15 is above the highest of 41 measured medium
-calls (0.133); low equals medium because input tokens dominate with refs. **High and auto are a
-guess** (output about 4x medium). A token-based estimate would need the size of each ref in image
+`medium` 0.15, `high` and `auto` 0.35, `xhigh` 0.5, `max` 0.7 USD. Medium 0.15 is above the
+highest of 41 measured medium calls (0.133); low equals medium because input tokens dominate with
+refs. **High and auto are a guess** (output about 4x medium). **`xhigh` and `max` are an upper
+bound above high, not measured.** The estimate does not grow with `2K`, also not measured. A token-based estimate would need the size of each ref in image
 tokens, which is unknown before the call. The journal gets the real cost from `usage`:
 
 ```

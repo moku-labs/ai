@@ -1304,17 +1304,20 @@ with provider: "openai".
   `markup` part); no refs → POST /v1/images/generations (JSON). More than 16 refs → 400.
 - Body: prompt (+ "\n\nAvoid: <negative>"), size from aspect (9:16 1088x1920, 16:9
   1920x1088, 1:1 1088x1088, 3:4 1440x1920, 4:3 1920x1440; absent → 9:16), n: 1,
-  quality (default medium), and from params: output_format png|jpeg|webp, complexity
+  quality low|medium|high|xhigh|max|auto (default medium), and from params: output_format png|jpeg|webp, complexity
   low|medium|high, background transparent|opaque|auto, moderation low|auto, input_fidelity
-  high|low (edits only). params.resolution may only be "1080" (string or number). Other
-  params keys are never sent. A bad value → 400.
+  high|low (edits only). params.resolution: "1080" (string or number), "2K", "1K", "4K" or
+  absent, as fal's gpt-image-2.6 row; 2K sends the 2K size (9:16 1152x2048, 16:9 2048x1152,
+  1:1 2048x2048, 3:4 1536x2048, 4:3 2048x1536), 1K and 4K the 1080 size. 2K, xhigh and max
+  are not verified by a paid call on the direct API. Other params keys are never sent. A bad
+  value → 400.
 - markup: a transparent PNG, same size as refs[0]; needs refs. mask → 400 ("openai image
   does not take input.mask"): OpenAI reads a mask by transparency, the contract's mask is
   white/black; use fal. markup and mask together → 400; either with no refs → 400. All
   refusals run in estimate and execute before the key or any file is read. execute also
   refuses an unresolved $ref/$file; estimate accepts it.
 - Cost: estimate is a fixed upper bound by quality (low and medium 0.15, high and auto
-  0.35 USD; high/auto are a guess). Actual cost comes from usage: (text in x 5 + image in x 8
+  0.35, xhigh 0.5, max 0.7 USD; high/auto are a guess, xhigh/max not measured). Actual cost comes from usage: (text in x 5 + image in x 8
   + text out x 10 + image out x 30) / 1M; no usage → the estimate, with one
   openai:image:no-usage per model. imagePriceOverrides replaces rows of the sent id.
 - Result: image = decoded data[0].b64_json; mimeType follows output_format (else image/png);

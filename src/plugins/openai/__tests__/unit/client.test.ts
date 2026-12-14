@@ -397,6 +397,25 @@ describe("openai unit: client", () => {
       expect((posted?.get("markup") as File).name).toBe("fix.markup.png");
       expect(posted?.get("complexity")).toBe("high");
     });
+
+    it("generates with a quality outside the SDK's types and the 2K size, sent as they are", async () => {
+      let posted: unknown;
+      vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
+        if (String(input).includes("/images/generations")) posted = JSON.parse(String(init?.body));
+        return Response.json({ data: [{ b64_json: "AQID" }] });
+      });
+      const client = createOpenaiClient({ apiKey: "sk-test", timeoutMs: 1000 });
+
+      await client.images.generate({
+        model: "gpt-image-2.6-sunburst",
+        prompt: "p",
+        size: "1152x2048",
+        n: 1,
+        quality: "xhigh"
+      });
+
+      expect(posted).toMatchObject({ size: "1152x2048", quality: "xhigh" });
+    });
   });
 
   describe("redactedFailureOf", () => {

@@ -59,6 +59,27 @@ const REQUEST_TIMEOUT = 408;
 /** Milliseconds per second, for a Retry-After in seconds. */
 const MS_PER_SECOND = 1000;
 
+/** The image quality the SDK's types name; they stop at `high`. */
+type SdkImageQuality = "low" | "medium" | "high" | "auto";
+
+/**
+ * The image body as the SDK's types take it. `xhigh` and `max` (fal's names)
+ * are not in the SDK's quality enum; the SDK sends the value as it is, so
+ * only the type is widened here.
+ *
+ * @param body - The generate or edit body.
+ * @returns The same body, typed for the SDK.
+ * @example
+ * ```ts
+ * sdkImageBody({ model: "m", prompt: "p", size: "1152x2048", n: 1, quality: "xhigh" }).quality; // => "xhigh"
+ * ```
+ */
+function sdkImageBody<T extends OpenaiImageGenerateBody>(
+  body: T
+): Omit<T, "quality"> & { quality: SdkImageQuality } {
+  return { ...body, quality: body.quality as SdkImageQuality };
+}
+
 /**
  * Creates the OpenAI SDK client lazily (constructed on first use, not at
  * init). A thin, structurally-typed wrapper around the real SDK client: each
@@ -150,7 +171,7 @@ export function createOpenaiClient(options: {
       edit: (
         params: OpenaiImageEditBody,
         callOptions?: OpenaiCallOptions
-      ): Promise<OpenaiImageResult> => raw.images.edit(params, callOptions),
+      ): Promise<OpenaiImageResult> => raw.images.edit(sdkImageBody(params), callOptions),
       /**
        * Generates an image via the real SDK client (JSON).
        *
@@ -161,7 +182,7 @@ export function createOpenaiClient(options: {
       generate: (
         params: OpenaiImageGenerateBody,
         callOptions?: OpenaiCallOptions
-      ): Promise<OpenaiImageResult> => raw.images.generate(params, callOptions)
+      ): Promise<OpenaiImageResult> => raw.images.generate(sdkImageBody(params), callOptions)
     }
   };
 }

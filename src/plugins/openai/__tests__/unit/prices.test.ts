@@ -147,7 +147,7 @@ describe("openai unit: prices", () => {
 
   describe("estimateImageUsd and getImagePrices", () => {
     it("replaces the whole per-quality estimate with an override", () => {
-      const estimateUsd = { low: 0.2, medium: 0.2, high: 0.4, auto: 0.4 };
+      const estimateUsd = { low: 0.2, medium: 0.2, high: 0.4, xhigh: 0.6, max: 0.8, auto: 0.4 };
       const ctx = createFakeOpenaiContext({
         config: { imagePriceOverrides: { "gpt-image-2.6-sunburst": { estimateUsd } } }
       });

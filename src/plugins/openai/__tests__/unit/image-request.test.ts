@@ -74,11 +74,40 @@ describe("openai unit: image request mapping", () => {
       expect(fieldsOf(params).size).toBe("1088x1920");
     });
 
-    it("refuses a resolution other than 1080", () => {
-      const refusal = refusalOf(() => fieldsOf({ resolution: "2K" }));
+    it.each([
+      ["9:16", "1152x2048"],
+      ["16:9", "2048x1152"],
+      ["1:1", "2048x2048"],
+      ["3:4", "1536x2048"],
+      ["4:3", "2048x1536"]
+    ])("sends the 2K size of %s as fal's gpt-image-2.6 row does", (aspect, size) => {
+      const request: ImageRequest = { prompt: "p", aspect, params: { resolution: "2K" } };
+
+      expect(buildImageRequest(request).fields.size).toBe(size);
+    });
+
+    it.each([
+      ["1K"],
+      ["4K"]
+    ])("sends the 1080 size for %s, as fal ignores it for GPT Image", resolution => {
+      expect(fieldsOf({ resolution }).size).toBe("1088x1920");
+    });
+
+    it("refuses a resolution outside fal's gpt-image-2.6 set", () => {
+      const refusal = refusalOf(() => fieldsOf({ resolution: "8K" }));
 
       expect(refusal.message).toBe(
-        '[ai] openai image does not support resolution "2K".\n  Use "1080" or leave it out.'
+        '[ai] openai image does not support resolution "8K".\n  Use one of: 1080, 2K, 1K, 4K, or leave it out.'
+      );
+    });
+
+    it("refuses an aspect outside the 2K table", () => {
+      const refusal = refusalOf(() =>
+        buildImageRequest({ prompt: "p", aspect: "21:9", params: { resolution: "2K" } })
+      );
+
+      expect(refusal.message).toBe(
+        '[ai] openai image does not support aspect "21:9".\n  Use one of: 9:16, 16:9, 1:1, 3:4, 4:3.'
       );
     });
   });
@@ -89,9 +118,13 @@ describe("openai unit: image request mapping", () => {
       expect(fieldsOf({ quality: "high" }).quality).toBe("high");
     });
 
+    it.each([["xhigh"], ["max"]])("sends quality %s, as fal's GPT_QUALITIES has it", quality => {
+      expect(fieldsOf({ quality }).quality).toBe(quality);
+    });
+
     it("refuses an unknown quality", () => {
       expect(refusalOf(() => fieldsOf({ quality: "ultra" })).message).toBe(
-        '[ai] openai image does not support quality "ultra".\n  Use one of: low, medium, high, auto.'
+        '[ai] openai image does not support quality "ultra".\n  Use one of: low, medium, high, xhigh, max, auto.'
       );
     });
 

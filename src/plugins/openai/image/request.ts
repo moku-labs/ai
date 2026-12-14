@@ -7,7 +7,12 @@
 import type { ImageFile, ImageRequest } from "../../image/contract";
 import { TerminalProviderError } from "../errors";
 import type { OpenaiImageGenerateBody } from "../types";
-import { BAD_REQUEST, DEFAULT_IMAGE_ASPECT, IMAGE_SIZES, resolveImageModel } from "./models";
+import {
+  BAD_REQUEST,
+  DEFAULT_IMAGE_ASPECT,
+  IMAGE_SIZES_BY_RESOLUTION,
+  resolveImageModel
+} from "./models";
 
 /**
  * The checked request, before any file is read. In `estimate` the files may
@@ -25,14 +30,14 @@ export type ImageRequestPlan = {
   markup?: ImageFile;
 };
 
-/** The only resolution, as a build file writes it (a number 1080 is accepted too). */
-const SUPPORTED_RESOLUTION = "1080";
+/** The resolution used when `params.resolution` is absent. */
+const DEFAULT_RESOLUTION = "1080";
 
 /** OpenAI takes at most this many images in one edit. */
 const MAX_REFS = 16;
 
 /** Accepted values of the enumerated params, in the order the refusals list them. */
-const QUALITIES = ["low", "medium", "high", "auto"] as const;
+const QUALITIES = ["low", "medium", "high", "xhigh", "max", "auto"] as const;
 const OUTPUT_FORMATS = ["png", "jpeg", "webp"] as const;
 const COMPLEXITIES = ["low", "medium", "high"] as const;
 const BACKGROUNDS = ["transparent", "opaque", "auto"] as const;
@@ -124,30 +129,34 @@ function checkEditFiles(request: ImageRequest): void {
 }
 
 /**
- * The size sent: the aspect's size at resolution 1080, the only resolution.
+ * The size sent: the aspect's size in the table of the resolution. The
+ * resolutions and sizes are fal's GPT Image 2.6 row, so a build file moves
+ * from fal to openai without a change.
  *
  * @param aspect - The request's aspect, if any.
- * @param resolution - `params.resolution`: `"1080"`, `1080` or absent.
+ * @param resolution - `params.resolution`: `"1080"` (or `1080`), `"2K"`, `"1K"`, `"4K"` or absent.
  * @returns `<width>x<height>`.
- * @throws {TerminalProviderError} A 400 for an aspect outside the table or a resolution other than 1080.
+ * @throws {TerminalProviderError} A 400 for a resolution or an aspect outside the tables.
  * @example
  * ```ts
  * sizeOf("16:9", "1080"); // => "1920x1088"
+ * sizeOf("9:16", "2K"); // => "1152x2048"
  * ```
  */
 function sizeOf(aspect: string | undefined, resolution: unknown): string {
-  const isSupportedResolution =
-    resolution === undefined || resolution === SUPPORTED_RESOLUTION || resolution === 1080;
-  if (!isSupportedResolution) {
+  const resolutionText = resolution === undefined ? DEFAULT_RESOLUTION : shown(resolution);
+  const sizes = IMAGE_SIZES_BY_RESOLUTION.get(resolutionText);
+  if (sizes === undefined) {
+    const accepted = [...IMAGE_SIZES_BY_RESOLUTION.keys()].join(", ");
     throw refusal(
-      `[ai] openai image does not support resolution "${shown(resolution)}".\n  Use "1080" or leave it out.`
+      `[ai] openai image does not support resolution "${resolutionText}".\n  Use one of: ${accepted}, or leave it out.`
     );
   }
 
-  const size = IMAGE_SIZES.get(aspect ?? DEFAULT_IMAGE_ASPECT);
+  const size = sizes.get(aspect ?? DEFAULT_IMAGE_ASPECT);
   if (size === undefined) {
     throw refusal(
-      `[ai] openai image does not support aspect "${aspect}".\n  Use one of: ${[...IMAGE_SIZES.keys()].join(", ")}.`
+      `[ai] openai image does not support aspect "${aspect}".\n  Use one of: ${[...sizes.keys()].join(", ")}.`
     );
   }
   return size;

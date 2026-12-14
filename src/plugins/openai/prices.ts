@@ -231,7 +231,10 @@ export type ImageTokens = {
  * `config.imagePriceOverrides` at first use. `gpt-image-2.6-sunburst` is the
  * only GPT Image model the key sees. The estimate is a budget upper bound per
  * image: medium (0.15) is above the highest of 41 measured medium calls
- * (0.133); high and auto are a guess (output about 4x medium).
+ * (0.133); high and auto are a guess (output about 4x medium). xhigh (0.5)
+ * and max (0.7) are an upper bound above high, not measured: no paid call has
+ * used them. The estimate does not grow with the resolution: 2K is not
+ * measured either.
  */
 export const bundledImagePrices = {
   "gpt-image-2.6-sunburst": {
@@ -239,7 +242,7 @@ export const bundledImagePrices = {
     imageInPerM: 8,
     textOutPerM: 10,
     imageOutPerM: 30,
-    estimateUsd: { low: 0.15, medium: 0.15, high: 0.35, auto: 0.35 }
+    estimateUsd: { low: 0.15, medium: 0.15, high: 0.35, xhigh: 0.5, max: 0.7, auto: 0.35 }
   }
 } satisfies ImagePriceTable;
 
