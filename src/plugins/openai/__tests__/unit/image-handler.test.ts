@@ -215,6 +215,15 @@ describe("openai unit: image handler", () => {
 
       expect(handler.estimate({ prompt: "p", params: { quality: "high" } })).toEqual({ usd: 0.35 });
     });
+
+    it.each([
+      ["xhigh", 0.5],
+      ["max", 0.7]
+    ])("returns an upper bound above high for quality %s", (quality, usd) => {
+      const { handler } = setup();
+
+      expect(handler.estimate({ prompt: "p", params: { quality } })).toEqual({ usd });
+    });
   });
 
   describe("execute: the result", () => {

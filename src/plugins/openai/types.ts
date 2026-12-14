@@ -53,7 +53,7 @@ export type ModelPrice = {
  *   imageInPerM: 8,
  *   textOutPerM: 10,
  *   imageOutPerM: 30,
- *   estimateUsd: { low: 0.15, medium: 0.15, high: 0.35, auto: 0.35 }
+ *   estimateUsd: { low: 0.15, medium: 0.15, high: 0.35, xhigh: 0.5, max: 0.7, auto: 0.35 }
  * };
  * ```
  */
@@ -67,7 +67,7 @@ export type ImagePrice = {
   /** USD per 1M output image tokens. */
   imageOutPerM: number;
   /** Budget upper bound for one image, USD, by quality. */
-  estimateUsd: Record<"low" | "medium" | "high" | "auto", number>;
+  estimateUsd: Record<"low" | "medium" | "high" | "xhigh" | "max" | "auto", number>;
 };
 
 /** Effective image price table: the sent model id to its prices. */
@@ -439,8 +439,8 @@ export type OpenaiImageGenerateBody = {
   size: string;
   /** Always one image. */
   n: 1;
-  /** Render quality. */
-  quality: "low" | "medium" | "high" | "auto";
+  /** Render quality; `xhigh` and `max` are fal's names, not verified by a paid call on the direct API. */
+  quality: "low" | "medium" | "high" | "xhigh" | "max" | "auto";
   /** Output container; omitted uses OpenAI's default (png). */
   output_format?: "png" | "jpeg" | "webp";
   /** How much detail the model puts in; omitted uses OpenAI's default. */
