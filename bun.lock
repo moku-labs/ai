@@ -17,7 +17,7 @@
         "@arethetypeswrong/core": "0.18.3",
         "@biomejs/biome": "2.4.16",
         "@moku-labs/ci": "1.5.12",
-        "@moku-labs/common": "0.3.12",
+        "@moku-labs/common": "0.3.13",
         "@moku-labs/core": "1.7.6",
         "@types/better-sqlite3": "7.6.13",
         "@types/bun": "1.4.2",
@@ -267,7 +267,7 @@
 
     "@moku-labs/ci": ["@moku-labs/ci@1.5.12", "", { "bin": { "moku-release": "dist/release.mjs" } }, "sha512-oEe0+Ae3bUJW12Rjj0hx6gSRZLHoV0zlvw87R+gGeCUTC54uoLpLBhqKEFZClUzqebr3C14EIW8e9E+H+Ac83Q=="],
 
-    "@moku-labs/common": ["@moku-labs/common@0.3.12", "", { "peerDependencies": { "@moku-labs/core": "^1.7.1" } }, "sha512-Re8TCuQCBT+uCmgosn5OWQ7qi4H/uWPl5gGPgIjKVMVAZk9n6HNEBKi5k7Z2YnfahOwLhjNC1ZQDwKybAWIXug=="],
+    "@moku-labs/common": ["@moku-labs/common@0.3.13", "", { "peerDependencies": { "@moku-labs/core": "^1.7.1" } }, "sha512-Kx+sybLOTiPYNdfoN7pLssd+fGu8hc8rhqP23Glw6a7QD1KQj8PdqOq671U7XxhLSmDeUzVqKArDtmhDvXk3nA=="],
 
     "@moku-labs/core": ["@moku-labs/core@1.7.6", "", {}, "sha512-CdCxX/9zwJ9Czv45I/CmDuV8sV1r9uiOSfUzckD3MZC8eumO1QcT4PY4yiSXd0zspsTgdsntFxfDHkUUYVp5Iw=="],
 
