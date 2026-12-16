@@ -32,7 +32,7 @@
  * | openai | `apiKeyEnv` · `baseUrl` · `models` · `timeoutMs` · `promptGenTimeoutMs` · `imageTimeoutMs` · `imagePriceOverrides` · `priceOverrides` | `"OPENAI_API_KEY"` · SDK default · `{ tts: "gpt-4o-mini-tts", chat: "gpt-4o-mini" }` · `60_000` · `900_000` · `300_000` · `{}` · `{}` |
  * | anthropic | `apiKeyEnv` · `baseUrl` · `model` · `maxTokens` · `timeoutMs` · `priceOverrides` | `"ANTHROPIC_API_KEY"` · SDK default · `"claude-opus-5-5"` · `32_000` · `900_000` · `{}` |
  * | codex | `bin` · `model` · `reasoningEffort` · `timeoutMs` · `workDir` · `priceOverrides` · `textModel` · `modelMap` | `"codex"` · `"gpt-6-astra"` · `"low"` · `600_000` · `".moku/tmp"` · `{}` · `""` · `{}` |
- * | claude | `bin` · `textModel` · `modelMap` · `timeoutMs` · `workDir` | `"claude"` · `""` · `{}` · `600_000` · `""` (OS temp dir) |
+ * | claude | `bin` · `textModel` · `modelMap` · `timeoutMs` · `workDir` · `baseUrl` · `teamclaude` | `"claude"` · `""` · `{}` · `600_000` · `""` (OS temp dir) · absent · absent (mode off) |
  * | fal | `apiKeyEnv` · `queueUrl` · `uploadUrl` · `upload` · `timeoutMs` · `priceOverrides` · `runUrl` · `imageDefaultModel` · `llmDefaultModel` · `pollIntervalMs` · `jobTimeoutMs` · `requestLog` | `"FAL_KEY"` · `"https://queue.fal.run"` · fal storage initiate URL · `"storage"` · `60_000` · `{}` · `"https://fal.run"` · `"gpt-image-2.5"` · `"anthropic/claude-opus-5.5"` · `2000` · `900_000` · `""` (off) |
  * | apimodels | `apiKeyEnv` · `baseUrl` · `assetGroup` · `timeoutMs` · `priceOverrides` | `"APIMODELS_API_KEY"` · `"https://api.apimodels.app/v1"` · `"moku-ai"` · `60_000` · `{}` |
  * | ark | `region` · `apiKeyEnv` · `accessKeyEnv` · `secretKeyEnv` · `baseUrl` · `controlUrl` · `groupId` · `groupName` · `timeoutMs` · `downloadTimeoutMs` · `priceOverrides` · `cnyPerUsd` | `"intl"` · `"ARK_API_KEY"` · `"ARK_ACCESS_KEY"` · `"ARK_SECRET_KEY"` · `null` · `null` · `null` · `"moku-ai"` · `60_000` · `300_000` · `{}` · `7.1` |
@@ -273,6 +273,8 @@ export * as ApimodelsErrors from "./plugins/apimodels/errors";
 export * as ArkErrors from "./plugins/ark/errors";
 /** Claude provider error classes as runtime values, for `instanceof` checks. */
 export * as ClaudeErrors from "./plugins/claude/errors";
+/** Env vars the `claude -p` child gets in teamclaude mode (`CLAUDE_CODE_MAX_RETRIES=1`), for callers of the same proxy. */
+export { TEAMCLAUDE_CHILD_ENV } from "./plugins/claude/teamclaude/env";
 /** Codex provider error classes as runtime values, for `instanceof` checks. */
 export * as CodexErrors from "./plugins/codex/errors";
 /** Elevenlabs provider error classes as runtime values, for `instanceof` checks. */

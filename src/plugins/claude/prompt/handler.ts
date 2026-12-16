@@ -11,9 +11,11 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { PromptGenHandler, PromptGenRequest, PromptGenResult } from "../../promptGen/contract";
-import { assertOneTurnRequest } from "../../promptGen/contract";
+import { assertOneTurnRequest, PromptGenUnavailableError } from "../../promptGen/contract";
 import { buildClaudeArguments, runClaude } from "../cli";
-import type { ClaudeContext, ClaudePromptMeta, Effort } from "../types";
+import { childEndpointOf } from "../teamclaude/env";
+import type { TeamclaudeGate } from "../teamclaude/gate";
+import type { ClaudeContext, ClaudePromptMeta, Effort, TeamclaudeReason } from "../types";
 import { copyImages } from "./files";
 import { effortFor, mapModel } from "./model";
 import type { PromptParameters } from "./params";
@@ -93,7 +95,7 @@ async function answerIn(
     stdin: prompt,
     timeoutMs: ctx.config.timeoutMs,
     ...(call.signal === undefined ? {} : { signal: call.signal }),
-    ...(ctx.config.baseUrl === undefined ? {} : { baseUrl: ctx.config.baseUrl })
+    ...childEndpointOf(ctx.config)
   });
   return parseClaudeResult(run);
 }
@@ -130,6 +132,94 @@ function buildMeta(
   };
 }
 
+/** What one attempt needs, validated once before the gate: no temp dir yet. */
+type AttemptInputs = Omit<CallInputs, "dir">;
+
+/**
+ * One attempt: a fresh call dir, one `claude -p` run, the parsed answer, the
+ * dir removed in `finally`. A retry behind the gate runs this again.
+ *
+ * @param ctx - Plugin context (config, log).
+ * @param request - The prompt-gen request.
+ * @param attempt - Validated params, mapped model, effort and abort signal.
+ * @returns The prompt-gen result.
+ */
+async function runOnce(
+  ctx: ClaudeContext,
+  request: PromptGenRequest,
+  attempt: AttemptInputs
+): Promise<PromptGenResult> {
+  const dir = await createCallDirectory(ctx.config.workDir);
+  try {
+    const { params, model, effort } = attempt;
+    const answer = await answerIn(ctx, request, { ...attempt, dir });
+    const text =
+      params.schema === undefined ? answer.text : schemaAnswerOf(answer, params.schema.validator);
+
+    ctx.log.info("claude:prompt-gen:done", { model: model ?? "default", chars: text.length });
+    return {
+      text,
+      costUsd: 0,
+      toolCalls: [],
+      finishReason: "stop",
+      usage: usageOf(answer),
+      meta: buildMeta(request, { model, effort }, answer)
+    };
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * The gate reason of an error: "offline" or "limit" from a claude run, the only
+ * failures that close the gate. Anything else (missing, auth, unsupported,
+ * terminal, timeout, abort) is not the proxy's and returns undefined.
+ *
+ * @param error - What a run threw.
+ * @returns The reason to close the gate with, or undefined.
+ * @example
+ * ```ts
+ * gateReasonOf(new PromptGenUnavailableError("[ai] Claude CLI cannot reach its endpoint.", "offline")); // => "offline"
+ * ```
+ */
+function gateReasonOf(error: unknown): TeamclaudeReason | undefined {
+  if (!(error instanceof PromptGenUnavailableError)) return undefined;
+  return error.reason === "offline" || error.reason === "limit" ? error.reason : undefined;
+}
+
+/**
+ * teamclaude mode: waits for the gate, runs, and on an offline or limit failure
+ * closes the gate and goes back to waiting. The retry has no cap; the caller's
+ * signal ends it. Any other failure is thrown at once.
+ *
+ * @param gate - The teamclaude gate.
+ * @param signal - Caller abort signal, if any.
+ * @param attempt - One run, with a fresh temp dir each time.
+ * @returns The result of the first attempt that succeeds.
+ * @throws {unknown} The caller's `signal.reason` on abort, the stop error when the plugin stops, or any non-gate failure.
+ * @example
+ * ```ts
+ * const result = await runBehindGate(gate, signal, () => runOnce(ctx, request, inputs));
+ * ```
+ */
+async function runBehindGate(
+  gate: TeamclaudeGate,
+  signal: AbortSignal | undefined,
+  attempt: () => Promise<PromptGenResult>
+): Promise<PromptGenResult> {
+  for (;;) {
+    await gate.waitOpen(signal);
+    try {
+      return await attempt();
+    } catch (error) {
+      const reason = gateReasonOf(error);
+      if (reason === undefined) throw error;
+
+      gate.close(reason);
+    }
+  }
+}
+
 /**
  * Creates the claude prompt-gen handler: `estimate()` validates params and
  * returns $0 (plan-billed); `execute()` runs `claude -p` in a fresh temp dir
@@ -138,9 +228,11 @@ function buildMeta(
  * with reason "unsupported" for `messages`, `tools` or `toolChoice`, before
  * any other work. `temperature`, `cacheSystem` and `cacheTtl` are ignored; `temperature`
  * is listed in `meta.ignored`. Logs `claude:prompt-gen:done` with the model
- * and the answer length only.
+ * and the answer length only. In teamclaude mode `execute()` waits on the gate
+ * and retries an offline or limit failure after the gate opens, so those two
+ * never leave it.
  *
- * @param ctx - Plugin context (config, log).
+ * @param ctx - Plugin context (config, state, log).
  * @returns The `PromptGenHandler` registered under the "prompt-gen" task.
  */
 export function createPromptGenHandler(ctx: ClaudeContext): PromptGenHandler {
@@ -155,34 +247,18 @@ export function createPromptGenHandler(ctx: ClaudeContext): PromptGenHandler {
       request: PromptGenRequest,
       opts: { signal?: AbortSignal }
     ): Promise<PromptGenResult> => {
-      // Reject tool requests, validate params and map the model
+      // Reject tool requests, validate params and map the model, once, before any waiting
       assertOneTurnRequest(request, "Claude");
       const params = readParameters(request.params);
       const model = mapModel(ctx.config, request.model);
       const effort = effortFor(params.reasoning);
+      const signal = opts.signal ? { signal: opts.signal } : {};
+      const attempt = (): Promise<PromptGenResult> =>
+        runOnce(ctx, request, { params, model, effort, ...signal });
 
-      // Run in a fresh call dir, always cleaned up
-      const dir = await createCallDirectory(ctx.config.workDir);
-      try {
-        const signal = opts.signal ? { signal: opts.signal } : {};
-        const answer = await answerIn(ctx, request, { params, model, effort, dir, ...signal });
-        const text =
-          params.schema === undefined
-            ? answer.text
-            : schemaAnswerOf(answer, params.schema.validator);
-
-        ctx.log.info("claude:prompt-gen:done", { model: model ?? "default", chars: text.length });
-        return {
-          text,
-          costUsd: 0,
-          toolCalls: [],
-          finishReason: "stop",
-          usage: usageOf(answer),
-          meta: buildMeta(request, { model, effort }, answer)
-        };
-      } finally {
-        await rm(dir, { recursive: true, force: true });
-      }
+      // Mode off: one run. Mode on: behind the gate
+      const { gate } = ctx.state;
+      return gate === null ? attempt() : runBehindGate(gate, opts.signal, attempt);
     }
   };
 }

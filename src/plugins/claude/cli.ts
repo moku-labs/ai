@@ -2,7 +2,8 @@
  * @file claude CLI boundary — builds the `claude -p` argv, runs the process
  * with the prompt on stdin, and maps spawn failures, timeout and abort to
  * errors. Exit codes and stdout are interpreted by `prompt/result.ts`.
- * The only file that spawns anything.
+ * The only file that spawns `claude`; `teamclaude/server.ts` is the only
+ * file that spawns the teamclaude proxy.
  */
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -43,6 +44,8 @@ export type RunClaudeOptions = {
   killGraceMs?: number;
   /** `ANTHROPIC_BASE_URL` for the child. Absent: the CLI's own endpoint. */
   baseUrl?: string;
+  /** Extra env vars for the child (teamclaude mode: `CLAUDE_CODE_MAX_RETRIES`). Absent: none. */
+  extraEnv?: Readonly<Record<string, string>>;
 };
 
 /** Outcome of a finished `claude` process, whatever its exit code. */
@@ -82,16 +85,20 @@ const BASE_URL_ENV = "ANTHROPIC_BASE_URL";
  * An inherited `ANTHROPIC_BASE_URL` is dropped too; it is set only from
  * `baseUrl`, so the endpoint is always the configured one.
  *
- * @param baseUrl - `config.baseUrl`; absent leaves the CLI on its own endpoint.
- * @returns A copy of the parent env without {@link API_BILLING_ENV}, with `ANTHROPIC_BASE_URL` only when `baseUrl` is given.
+ * @param baseUrl - The endpoint for the child; absent leaves the CLI on its own endpoint.
+ * @param extraEnvironment - Extra vars set on the child (teamclaude mode); the credentials above are stripped after them.
+ * @returns A copy of the parent env without {@link API_BILLING_ENV}, with `extraEnvironment`, and `ANTHROPIC_BASE_URL` only when `baseUrl` is given.
  * @example
  * ```ts
  * planBilledEnvironment().ANTHROPIC_API_KEY; // => undefined
- * planBilledEnvironment("http://127.0.0.1:3456").ANTHROPIC_BASE_URL; // => "http://127.0.0.1:3456"
+ * planBilledEnvironment("http://127.0.0.1:3456", { CLAUDE_CODE_MAX_RETRIES: "1" }).CLAUDE_CODE_MAX_RETRIES; // => "1"
  * ```
  */
-function planBilledEnvironment(baseUrl?: string): NodeJS.ProcessEnv {
-  const env = { ...process.env }; // @env-allow passthrough to the claude child
+function planBilledEnvironment(
+  baseUrl?: string,
+  extraEnvironment?: Readonly<Record<string, string>>
+): NodeJS.ProcessEnv {
+  const env = { ...process.env, ...extraEnvironment }; // @env-allow passthrough to the claude child
   for (const name of API_BILLING_ENV) delete env[name];
 
   // The endpoint comes from config only, never from the parent.
@@ -217,7 +224,7 @@ export function runClaude(options: RunClaudeOptions): Promise<ClaudeRun> {
     // Spawn and track why we kill
     const child = spawn(options.bin, options.args, {
       cwd: options.cwd,
-      env: planBilledEnvironment(options.baseUrl),
+      env: planBilledEnvironment(options.baseUrl, options.extraEnv),
       stdio: ["pipe", "pipe", "pipe"]
     });
     const stdoutChunks: Buffer[] = [];
