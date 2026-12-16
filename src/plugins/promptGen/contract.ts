@@ -259,8 +259,8 @@ const UNAVAILABLE_STATUSES: ReadonlySet<number> = new Set([401, 402, 403, 429]);
 
 /**
  * Thrown by a prompt-gen provider that cannot serve right now: its binary is
- * missing, it is not logged in, it hit a plan or rate limit, or it cannot
- * express the request (messages, tools, cache). `promptGen`
+ * missing, it is not logged in, it hit a plan or rate limit, its endpoint is
+ * offline, or it cannot express the request (messages, tools, cache). `promptGen`
  * moves to the next provider of its `fallback` chain on this error only; any
  * other error means the provider answered badly and is rethrown at once.
  * Plugin-free (no plugin import), so providers value-import it without a
@@ -278,8 +278,8 @@ const UNAVAILABLE_STATUSES: ReadonlySet<number> = new Set([401, 402, 403, 429]);
 export class PromptGenUnavailableError extends Error {
   /** Marker read by {@link isPromptGenUnavailable}; survives a structural copy of the error. */
   readonly unavailable = true;
-  /** Why the provider cannot serve: binary missing, not logged in, plan/rate limit, or a request it cannot express. */
-  readonly reason: "missing" | "auth" | "limit" | "unsupported";
+  /** Why the provider cannot serve: binary missing, not logged in, plan/rate limit, endpoint offline, or a request it cannot express. */
+  readonly reason: "missing" | "auth" | "limit" | "offline" | "unsupported";
 
   /**
    * Creates the error with the provider's two-line message.
@@ -287,7 +287,7 @@ export class PromptGenUnavailableError extends Error {
    * @param message - Two-line `[ai] …` message; never contains the prompt.
    * @param reason - Why the provider cannot serve.
    */
-  constructor(message: string, reason: "missing" | "auth" | "limit" | "unsupported") {
+  constructor(message: string, reason: "missing" | "auth" | "limit" | "offline" | "unsupported") {
     super(message);
     this.name = "PromptGenUnavailableError";
     this.reason = reason;

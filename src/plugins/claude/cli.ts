@@ -41,6 +41,8 @@ export type RunClaudeOptions = {
   signal?: AbortSignal;
   /** Wait this long after SIGTERM, then SIGKILL, ms. Default: 5000. */
   killGraceMs?: number;
+  /** `ANTHROPIC_BASE_URL` for the child. Absent: the CLI's own endpoint. */
+  baseUrl?: string;
 };
 
 /** Outcome of a finished `claude` process, whatever its exit code. */
@@ -70,20 +72,31 @@ const READ_TOOL = "Read";
 /** Env vars that make the claude CLI bill the API instead of the Claude plan. */
 const API_BILLING_ENV = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"];
 
+/** Env var that points the claude CLI at another endpoint. */
+const BASE_URL_ENV = "ANTHROPIC_BASE_URL";
+
 /**
  * The child's environment: the parent's, without the API credentials, so
  * `claude -p` always runs on the plan login. Bun loads `.env.local` into
  * the parent, so a project's API key would otherwise reach the child.
+ * An inherited `ANTHROPIC_BASE_URL` is dropped too; it is set only from
+ * `baseUrl`, so the endpoint is always the configured one.
  *
- * @returns A copy of the parent env without {@link API_BILLING_ENV}.
+ * @param baseUrl - `config.baseUrl`; absent leaves the CLI on its own endpoint.
+ * @returns A copy of the parent env without {@link API_BILLING_ENV}, with `ANTHROPIC_BASE_URL` only when `baseUrl` is given.
  * @example
  * ```ts
  * planBilledEnvironment().ANTHROPIC_API_KEY; // => undefined
+ * planBilledEnvironment("http://127.0.0.1:3456").ANTHROPIC_BASE_URL; // => "http://127.0.0.1:3456"
  * ```
  */
-function planBilledEnvironment(): NodeJS.ProcessEnv {
+function planBilledEnvironment(baseUrl?: string): NodeJS.ProcessEnv {
   const env = { ...process.env }; // @env-allow passthrough to the claude child
   for (const name of API_BILLING_ENV) delete env[name];
+
+  // The endpoint comes from config only, never from the parent.
+  delete env[BASE_URL_ENV];
+  if (baseUrl !== undefined) env[BASE_URL_ENV] = baseUrl;
   return env;
 }
 
@@ -204,7 +217,7 @@ export function runClaude(options: RunClaudeOptions): Promise<ClaudeRun> {
     // Spawn and track why we kill
     const child = spawn(options.bin, options.args, {
       cwd: options.cwd,
-      env: planBilledEnvironment(),
+      env: planBilledEnvironment(options.baseUrl),
       stdio: ["pipe", "pipe", "pipe"]
     });
     const stdoutChunks: Buffer[] = [];
