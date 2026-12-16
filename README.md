@@ -605,6 +605,10 @@ Defaults below are the shipped values; see each plugin's README for full semanti
 | | `timeoutMs` | `number` | `600_000` |
 | | `workDir` | `string` | `""` (OS temp dir) |
 | | `baseUrl` | `string` (optional) | absent (CLI's own endpoint) |
+| | `teamclaude` | `{ url, ensure?, bin?, pollMs? }` (optional) | absent (mode off) |
+| | `teamclaude.ensure` | `boolean` | `false` (spawn `teamclaude server --headless` when a poll finds the proxy silent) |
+| | `teamclaude.bin` | `string` | `"teamclaude"` |
+| | `teamclaude.pollMs` | `number` | `30_000` |
 | `fal` | `apiKeyEnv` | `string` | `"FAL_KEY"` |
 | | `queueUrl` | `string` | `"https://queue.fal.run"` |
 | | `uploadUrl` | `string` | fal storage initiate URL |

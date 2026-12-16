@@ -10,17 +10,77 @@ import type {
   RetryableProviderError as RetryableProviderErrorClass,
   TerminalProviderError as TerminalProviderErrorClass
 } from "./errors";
+import type { TEAMCLAUDE_CHILD_ENV } from "./teamclaude/env";
+import type { TeamclaudeGate } from "./teamclaude/gate";
+
+/**
+ * teamclaude mode settings (`claude.teamclaude`). Present: the mode is on.
+ * `url` is the proxy, e.g. `http://127.0.0.1:3456`; a trailing `/` is dropped.
+ *
+ * @example
+ * ```ts
+ * const teamclaude: TeamclaudeConfig = { url: "http://127.0.0.1:3456", ensure: true, pollMs: 15_000 };
+ * ```
+ */
+export type TeamclaudeConfig = {
+  /** Base URL of the teamclaude proxy, e.g. `http://127.0.0.1:3456`. */
+  url: string;
+  /** Spawn `teamclaude server --headless` when a poll finds the status silent. Default: false. */
+  ensure?: boolean;
+  /** Executable to spawn when `ensure` is on. Default: "teamclaude". */
+  bin?: string;
+  /** Poll interval while the gate is closed, ms. Default: 30_000. */
+  pollMs?: number;
+};
+
+/**
+ * Why the teamclaude gate is closed: the proxy does not answer (`"offline"`)
+ * or every account is at its limit (`"limit"`).
+ *
+ * @example
+ * ```ts
+ * const reason: TeamclaudeReason = "limit";
+ * ```
+ */
+export type TeamclaudeReason = "offline" | "limit";
+
+/**
+ * State of the teamclaude gate, as `app.claude.teamclaude.state()` returns it.
+ * `since` is epoch ms.
+ *
+ * @example
+ * ```ts
+ * const state: TeamclaudeState = { status: "closed", reason: "limit", since: 1_765_900_000_000 };
+ * ```
+ */
+export type TeamclaudeState =
+  | { status: "off" }
+  | { status: "open"; since: number }
+  | { status: "closed"; reason: TeamclaudeReason; since: number };
+
+/**
+ * Extra env vars the child gets in teamclaude mode (`CLAUDE_CODE_MAX_RETRIES=1`),
+ * so a dead proxy fails in seconds, not minutes.
+ *
+ * @example
+ * ```ts
+ * const env: TeamclaudeChildEnvironment = { CLAUDE_CODE_MAX_RETRIES: "1" };
+ * ```
+ */
+export type TeamclaudeChildEnvironment = typeof TEAMCLAUDE_CHILD_ENV;
 
 /**
  * claude plugin configuration: which CLI to run, the model fallback and
  * exact-id overrides, the per-call timeout, where per-call temp dirs live,
- * and an optional endpoint for the CLI.
+ * an optional endpoint for the CLI, and the optional teamclaude mode.
  *
  * @example
  * ```ts
  * createApp({ pluginConfigs: { claude: { bin: "claude", textModel: "sonnet", timeoutMs: 120_000 } } });
  * // Route every claude -p call through a local proxy:
  * createApp({ pluginConfigs: { claude: { baseUrl: "http://127.0.0.1:3456" } } });
+ * // teamclaude mode: wait while the proxy is down or at its limit, then retry:
+ * createApp({ pluginConfigs: { claude: { teamclaude: { url: "http://127.0.0.1:3456", ensure: true } } } });
  * ```
  */
 export type Config = {
@@ -38,8 +98,21 @@ export type Config = {
    * Endpoint the CLI talks to, set as `ANTHROPIC_BASE_URL` on the child only,
    * e.g. a local account-rotating proxy at `http://127.0.0.1:3456`. Absent: the
    * CLI's own endpoint. An inherited `ANTHROPIC_BASE_URL` never reaches the child.
+   * With `teamclaude` set, the child endpoint is `teamclaude.url` instead.
    */
   baseUrl?: string;
+  /**
+   * teamclaude mode. Absent: off, the plugin behaves as without it. Present:
+   * a gate waits while the proxy is offline or at its limit, and the call is
+   * retried once it answers.
+   */
+  teamclaude?: TeamclaudeConfig;
+};
+
+/** Plugin state: the teamclaude gate, created in `onInit` when `config.teamclaude` is set. */
+export type State = {
+  /** The gate; null when the mode is off. */
+  gate: TeamclaudeGate | null;
 };
 
 /**
@@ -118,6 +191,58 @@ export type ClaudeInfo = {
 };
 
 /**
+ * The teamclaude gate as `app.claude.teamclaude`. Other callers of the same
+ * proxy (an Agent SDK chat, for example) wait on the same gate and close it on
+ * the same failures. Mode off: `waitOpen` resolves at once, `state()` is
+ * `{ status: "off" }` and `close` does nothing.
+ *
+ * @example
+ * ```ts
+ * app.claude.teamclaude.state(); // => { status: "open", since: 1765900000000 }
+ * ```
+ */
+export type TeamclaudeApi = {
+  /**
+   * Resolves when the gate is open: at once when it is open or the mode is
+   * off, else after a poll finds the proxy serving. No cap on the wait.
+   *
+   * @param signal - Abort signal; aborting rejects with `signal.reason`.
+   * @returns Resolves once calls may go through the proxy.
+   * @example
+   * ```ts
+   * // An Agent SDK chat must not start while every account is at its limit.
+   * await app.claude.teamclaude.waitOpen(controller.signal);
+   * await runChat();
+   * ```
+   */
+  waitOpen(signal?: AbortSignal): Promise<void>;
+  /**
+   * The gate right now, from the cache; never reads the proxy.
+   *
+   * @returns `off`, `open`, or `closed` with the reason and the time it closed.
+   * @example
+   * ```ts
+   * // Show why a chat is held back.
+   * const gate = app.claude.teamclaude.state();
+   * const label = gate.status === "closed" ? `waiting: ${gate.reason}` : gate.status;
+   * ```
+   */
+  state(): TeamclaudeState;
+  /**
+   * Closes the gate after a call saw the proxy fail. The first close starts the
+   * single poller; later ones only update the reason. No-op when the mode is off.
+   *
+   * @param reason - `"offline"` when the proxy did not answer, `"limit"` when every account is used up.
+   * @example
+   * ```ts
+   * // An Agent SDK chat got ECONNREFUSED: tell every waiter to hold.
+   * app.claude.teamclaude.close("offline");
+   * ```
+   */
+  close(reason: TeamclaudeReason): void;
+};
+
+/**
  * Public API surface of the `claude` plugin, exposed as `app.claude`. The
  * real capability surface is the registered `PromptGenHandler`, used through
  * `app.promptGen` and `app.runner`.
@@ -128,6 +253,16 @@ export type ClaudeInfo = {
  * ```
  */
 export type ClaudeApi = {
+  /**
+   * The teamclaude gate (all three members are inert when `config.teamclaude` is absent).
+   *
+   * @example
+   * ```ts
+   * // Before an Agent SDK chat, hold while the proxy is down or every account is at its limit.
+   * await app.claude.teamclaude.waitOpen(signal);
+   * ```
+   */
+  teamclaude: TeamclaudeApi;
   /**
    * Provider health/info for `moku status` and docs. A path-like `bin` is
    * checked directly; a bare name is searched in PATH, read through `ctx.env`.
@@ -155,11 +290,11 @@ export type TerminalProviderError = TerminalProviderErrorClass;
 export type { RegistryApi } from "../registry";
 
 /**
- * Domain context shared by `api.ts` and `prompt/handler.ts`: `config` and
- * `emit` from `PluginCtx` (no state), `require` narrowed to the registry,
- * and the injected `env`/`log` core APIs.
+ * Domain context shared by `api.ts`, `prompt/handler.ts` and `teamclaude/`:
+ * `config`, `state` (the gate) and `emit` from `PluginCtx`, `require`
+ * narrowed to the registry, and the injected `env`/`log` core APIs.
  */
-export type ClaudeContext = PluginCtx<Config, Record<string, never>> & {
+export type ClaudeContext = PluginCtx<Config, State> & {
   /** Resolves a dependency plugin's API by instance reference. */
   require: (plugin: typeof registryPlugin) => RegistryApi;
   /** Resolved-environment accessor — used to read PATH for `info()`. */
