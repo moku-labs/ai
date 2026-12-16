@@ -23,7 +23,7 @@ const UNKNOWN_CLAUDE =
  * @param reason - Why the provider cannot serve.
  * @returns The error.
  */
-function unavailable(reason: "missing" | "auth" | "limit"): PromptGenUnavailableError {
+function unavailable(reason: "missing" | "auth" | "limit" | "offline"): PromptGenUnavailableError {
   return new PromptGenUnavailableError(
     `[ai] Claude CLI is ${reason}.\n  Use another provider.`,
     reason
@@ -261,6 +261,40 @@ describe("generate: fallback chain", () => {
 
     await expect(api.generate({ prompt: "hi" })).rejects.toBe(error);
     expect(log.warn).not.toHaveBeenCalled();
+  });
+
+  it("with a per-call fallback: [] returns the head's offline error and never calls config.fallback", async () => {
+    // Bug: a caller that waits for its own proxy got a silent switch to a paid provider instead.
+    const error = unavailable("offline");
+    const registry = createFakeRegistry();
+    registry.register("prompt-gen", "claude", createFailingHandler(error).handler);
+    const codex = createFailingHandler(new Error("codex must not be called"));
+    registry.register("prompt-gen", "codex", codex.handler);
+    const log = createFakeLog();
+    const api = createPromptGenApi(
+      createMockCtx(registry, { config: { defaultProvider: "claude", fallback: ["codex"] }, log })
+    );
+
+    await expect(api.generate({ prompt: "hi" }, { fallback: [] })).rejects.toBe(error);
+    expect(codex.execute).not.toHaveBeenCalled();
+    expect(log.warn).not.toHaveBeenCalled();
+  });
+
+  it("with a per-call fallback list walks that list instead of config.fallback", async () => {
+    // Bug: the per-call list was appended to, or ignored for, config.fallback.
+    const registry = createFakeRegistry();
+    registry.register("prompt-gen", "claude", createFailingHandler(unavailable("limit")).handler);
+    const codex = createFailingHandler(new Error("codex must not be called"));
+    registry.register("prompt-gen", "codex", codex.handler);
+    registry.register("prompt-gen", "openai", createEchoHandler("openai"));
+    const api = createPromptGenApi(
+      createMockCtx(registry, { config: { defaultProvider: "claude", fallback: ["codex"] } })
+    );
+
+    const result = await api.generate({ prompt: "hi" }, { fallback: ["openai"] });
+
+    expect(result.text).toBe("openai:hi");
+    expect(codex.execute).not.toHaveBeenCalled();
   });
 
   it("merges meta.provider over the handler's own meta", async () => {

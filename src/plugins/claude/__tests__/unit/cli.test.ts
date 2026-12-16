@@ -139,6 +139,45 @@ describe("runClaude", () => {
     expect(childEnv).toContain("MOKU_CLAUDE_KEEP=kept");
   });
 
+  it("sets ANTHROPIC_BASE_URL on the child from baseUrl, over an inherited one", async () => {
+    // Bug: claude -p ignored the configured proxy and went to the default endpoint.
+    vi.stubEnv("ANTHROPIC_BASE_URL", "https://stray.invalid");
+    const bin = writeFakeClaude(root, `env > "${root}/env.txt"`);
+
+    try {
+      await runClaude({
+        bin,
+        args: [],
+        cwd: root,
+        stdin: "p",
+        timeoutMs: 5000,
+        baseUrl: "http://127.0.0.1:3456"
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+
+    const childEnv = readFileSync(path.join(root, "env.txt"), "utf8").split("\n");
+    expect(childEnv.filter(line => line.startsWith("ANTHROPIC_BASE_URL="))).toEqual([
+      "ANTHROPIC_BASE_URL=http://127.0.0.1:3456"
+    ]);
+  });
+
+  it("strips an inherited ANTHROPIC_BASE_URL when baseUrl is not given", async () => {
+    // Bug: a stray shell value sent every claude call to an endpoint nobody configured.
+    vi.stubEnv("ANTHROPIC_BASE_URL", "https://stray.invalid");
+    const bin = writeFakeClaude(root, `env > "${root}/env.txt"`);
+
+    try {
+      await runClaude({ bin, args: [], cwd: root, stdin: "p", timeoutMs: 5000 });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+
+    const childEnv = readFileSync(path.join(root, "env.txt"), "utf8").split("\n");
+    expect(childEnv.some(line => line.startsWith("ANTHROPIC_BASE_URL="))).toBe(false);
+  });
+
   it("resolves with the exit code, stdout and stderr tail on a non-zero exit", async () => {
     const bin = writeFakeClaude(
       root,

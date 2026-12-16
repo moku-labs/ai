@@ -7,6 +7,17 @@ All notable changes to `@moku-labs/ai` are listed here. The format follows
 
 ### Added
 
+- **claude: `baseUrl` config (teamclaude mode).** `claude: { baseUrl: "http://127.0.0.1:3456" }` sets
+  `ANTHROPIC_BASE_URL` on the `claude -p` child only, so a local account-rotating proxy serves the call.
+  An inherited `ANTHROPIC_BASE_URL` is always removed from the child env. Without `baseUrl` the CLI uses
+  its own endpoint, as before.
+- **promptGen: unavailable reason `"offline"`.** claude maps `ECONNREFUSED`, `connection refused`,
+  `unable to connect to api`, `overloaded_error` and `draining` to `PromptGenUnavailableError(…, "offline")`
+  instead of a terminal error. claude 2.1.347 on a closed port prints
+  `API Error: Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED)`.
+- **promptGen: per-call `fallback`.** `generate(request, { fallback })` replaces `config.fallback` for one
+  call. `fallback: []` never leaves the head: its unavailable error goes back to the caller.
+
 - **fal: upscale alias `flashvsr-plus`.** Posts to `fal-ai/flashvsr-plus` with the fixed fields
   `model: "base"`, `temporal_compression: 1`, `color_fix: true` and `upscale_factor` from the request;
   `params` (e.g. `enable_safety_checker: false`) still pass through, and no `H264_output` is sent. Priced

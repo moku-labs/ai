@@ -604,6 +604,7 @@ Defaults below are the shipped values; see each plugin's README for full semanti
 | | `modelMap` | `Record<string, string>` | `{}` |
 | | `timeoutMs` | `number` | `600_000` |
 | | `workDir` | `string` | `""` (OS temp dir) |
+| | `baseUrl` | `string` (optional) | absent (CLI's own endpoint) |
 | `fal` | `apiKeyEnv` | `string` | `"FAL_KEY"` |
 | | `queueUrl` | `string` | `"https://queue.fal.run"` |
 | | `uploadUrl` | `string` | fal storage initiate URL |
