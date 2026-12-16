@@ -7,6 +7,18 @@ All notable changes to `@moku-labs/ai` are listed here. The format follows
 
 ### Added
 
+- **claude: teamclaude mode.** `claude: { teamclaude: { url, ensure?, bin?, pollMs? } }` puts every `claude -p` call
+  behind a failure-driven gate. The gate starts open and reads no status at start or per call. A call that fails
+  with `offline` or `limit` closes it and waits; ONE poll timer then reads `GET <url>/teamclaude/status` every
+  `pollMs`, at most one request in flight, however many calls wait. When an account answers, the calls are retried
+  with a fresh temp dir. No cap on the wait; a caller's abort signal ends it. With `ensure: true` a silent poll spawns
+  `teamclaude server --headless` detached (log in `<workDir or tmpdir>/teamclaude.log`, one at a time, 60 s cooldown);
+  teamclaude has no `--port` flag, so the port in `url` must match `~/.config/teamclaude.json`. The child gets
+  `ANTHROPIC_BASE_URL=<url>` and `CLAUDE_CODE_MAX_RETRIES=1`: a dead proxy fails in 3.7 s instead of 184 s
+  (claude 2.1.347). New API `app.claude.teamclaude.waitOpen(signal?)`, `.state()` and `.close(reason)` (`close` lets an
+  Agent SDK chat close the same gate), new types `Claude.TeamclaudeConfig`, `Claude.TeamclaudeState`,
+  `Claude.TeamclaudeApi`, and the value `TEAMCLAUDE_CHILD_ENV` exported from the package root. Without `teamclaude`
+  nothing changes.
 - **claude: `baseUrl` config (teamclaude mode).** `claude: { baseUrl: "http://127.0.0.1:3456" }` sets
   `ANTHROPIC_BASE_URL` on the `claude -p` child only, so a local account-rotating proxy serves the call.
   An inherited `ANTHROPIC_BASE_URL` is always removed from the child env. Without `baseUrl` the CLI uses
