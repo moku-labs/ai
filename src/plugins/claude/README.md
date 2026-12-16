@@ -25,6 +25,7 @@ Set via `createApp({ pluginConfigs: { claude: { ... } } })`.
 | `modelMap` | `Record<string, string>` | `{}` | Exact request-model id to claude model. Checked before the built-in mapping. |
 | `timeoutMs` | `number` | `600_000` | Kill the CLI (SIGTERM) after this long. |
 | `workDir` | `string` | `""` | Root for per-call temp dirs. `""` = `os.tmpdir()`. |
+| `baseUrl` | `string` (optional) | absent | Set as `ANTHROPIC_BASE_URL` on the child only, e.g. a local proxy `http://127.0.0.1:3456`. Absent: the CLI's own endpoint. |
 
 ## Command
 
@@ -40,6 +41,7 @@ claude -p --output-format json --no-session-persistence
 - The default system prompt is `Answer the request directly. Output only the answer.` It replaces Claude Code's coding-agent prompt.
 - No `--bare`: it disables OAuth, so plan billing breaks.
 - The child gets the parent env without `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN`. Either one makes the CLI bill the API, not the plan.
+- `ANTHROPIC_BASE_URL` is always removed from the inherited env. It is set again only from `baseUrl`, so a stray shell value never picks the endpoint.
 - `--json-schema` carries `params.responseSchema` as compact JSON, without a top-level `$schema`. The CLI rejects
   that key. It accepts `propertyNames`, record maps and optional keys (checked live with 2.1.280). The schema is
   not in the prompt.
@@ -119,12 +121,19 @@ stdout JSON is parsed first, even on a non-zero exit: the not-logged-in result e
 | `bin` not found | `PromptGenUnavailableError` `"missing"`, `[ai] Claude CLI not found: <bin>.` | falls back |
 | Not logged in (`not logged in`, `/login`, `invalid api key`, status 401/403) | `PromptGenUnavailableError` `"auth"` | falls back |
 | Plan or rate limit (`usage limit`, `limit reached`, `hit your limit`, `rate limit`, status 429) | `PromptGenUnavailableError` `"limit"` | falls back |
+| Endpoint offline (`ECONNREFUSED`, `connection refused`, `unable to connect to api`, `overloaded_error`, `draining`) | `PromptGenUnavailableError` `"offline"`, `[ai] Claude CLI cannot reach its endpoint.` | falls back |
 | `bin` not executable | `TerminalProviderError` `[ai] Claude CLI could not start: <code>.` | rethrown |
 | Other reported error | `TerminalProviderError` `[ai] Claude returned an error: <first line>.` | rethrown |
 | No JSON, non-zero exit | `TerminalProviderError` with the last stderr line | rethrown |
 | Empty answer | `TerminalProviderError` `[ai] Claude wrote no answer.` | rethrown |
 | Answer off-schema or not JSON | `TerminalProviderError` `[ai] Claude answer does not match params.responseSchema.` | rethrown |
 | Timeout | `RetryableProviderError` with `kind: "timeout"` | rethrown |
+
+On a closed port claude 2.1.347 retries for about 3 minutes, then exits 1 with
+`API Error: Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED)`
+(in `result` with `--output-format json`, `api_error: "connection_failed"`). That is the `"offline"` row.
+A caller that must stay on claude passes `promptGen.generate(request, { provider: "claude", fallback: [] })`
+and gets this error back instead of a switch to the next provider.
 | Caller abort | `signal.reason`, unchanged | rethrown |
 
 The login and limit patterns also apply to stderr when stdout is not JSON.

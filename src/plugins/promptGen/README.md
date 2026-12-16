@@ -117,8 +117,8 @@ type PromptGenHandler = {
 /** Thrown by a provider that cannot serve right now, or cannot express the request. */
 class PromptGenUnavailableError extends Error {
   readonly unavailable = true;
-  readonly reason: "missing" | "auth" | "limit" | "unsupported";
-  constructor(message: string, reason: "missing" | "auth" | "limit" | "unsupported"); // name "PromptGenUnavailableError"
+  readonly reason: "missing" | "auth" | "limit" | "offline" | "unsupported";
+  constructor(message: string, reason: "missing" | "auth" | "limit" | "offline" | "unsupported"); // name "PromptGenUnavailableError"
 }
 
 /** Thrown by a provider when a tool call's arguments are not JSON. */
@@ -137,8 +137,8 @@ A request without `messages`, `tools`, `toolChoice` and `cacheSystem` is the one
 request. Every provider sends it exactly as before.
 
 A provider throws `PromptGenUnavailableError` only when it cannot serve at all: binary missing
-(`"missing"`), not logged in (`"auth"`), a plan or rate limit (`"limit"`), or a request it
-cannot express (`"unsupported"`). Everything else (a bad answer, invalid JSON, a timeout, a 5xx)
+(`"missing"`), not logged in (`"auth"`), a plan or rate limit (`"limit"`), its endpoint is
+down or draining (`"offline"`), or a request it cannot express (`"unsupported"`). Everything else (a bad answer, invalid JSON, a timeout, a 5xx)
 keeps its own error class. `contract.ts` imports no plugin, so providers value-import the
 classes without a `depends` edge.
 
@@ -190,7 +190,7 @@ before the single `as PromptGenHandler` cast. A registered value that fails the 
 ### `generate(request, opts?): Promise<PromptGenResult>`
 
 One-off text generation. Builds the chain `[opts.provider ?? config.defaultProvider,
-...config.fallback]`, then for each provider: shape-guards and casts the registered handler,
+...(opts.fallback ?? config.fallback)]`, then for each provider: shape-guards and casts the registered handler,
 waits for the provider's lane `prompt-gen/<provider>/default`, and calls `execute()`,
 forwarding `opts.signal`. The first answer wins; `meta.provider` names the provider that
 answered. See [Fallback](#fallback) and [Lanes](#lanes).
@@ -206,6 +206,9 @@ run it via `app.runner.run()`. For a journaled tool conversation see
   handler's `execute()`.
 - **`opts.provider`**: `string` (optional) — head of the chain; defaults to
   `config.defaultProvider`.
+- **`opts.fallback`**: `readonly string[]` (optional) — the providers after the head for this
+  call only; replaces `config.fallback`. `[]` never leaves the head: its unavailable error goes
+  back to the caller.
 - **Returns**: `Promise<PromptGenResult>` — generated `text`, `costUsd`, `toolCalls`,
   `finishReason`, `usage`, and `meta` with `provider` set to the answering provider (merged
   over the handler's own `meta`).
@@ -257,8 +260,8 @@ app.promptGen.providers(); // ["openai", "codex", "claude"] in a default app
 
 ## Fallback
 
-`generate` walks `[opts.provider ?? defaultProvider, ...fallback]`. A name listed twice is tried
-once.
+`generate` walks `[opts.provider ?? defaultProvider, ...(opts.fallback ?? fallback)]`. In
+`config.fallback` a name listed twice is tried once. `opts.fallback` is used as given.
 
 - It moves to the next provider only when the current one is **unavailable**:
   `isPromptGenUnavailable(error)` is true, or the provider's lane rejects with
@@ -269,9 +272,11 @@ once.
 - The head of the chain unregistered: the pinned unknown-provider error. A later unregistered
   name is skipped with `warn("prompt-gen:fallback-skip", { provider, reason: "unregistered" })`.
 - Each switch logs `warn("prompt-gen:fallback", { from, to, reason })`. `reason` is
-  `error.reason` (`missing`, `auth`, `limit`, `unsupported`, `breaker-open`), else
+  `error.reason` (`missing`, `auth`, `limit`, `offline`, `unsupported`, `breaker-open`), else
   `http-<status>`.
 - `fallback: []` (the default) keeps the single-provider behaviour.
+- `generate(request, { fallback: [] })` does the same for one call, whatever `config.fallback`
+  holds. A caller that waits and retries on its own (for example on `"offline"`) uses it.
 - The runner path does not fall back: a `task: prompt-gen` build item uses one provider.
 
 ```ts
@@ -281,6 +286,9 @@ const app = createApp({
 await app.start();
 const result = await app.promptGen.generate({ prompt: "Name this shot in three words." });
 // claude not logged in: result.meta.provider === "codex", one prompt-gen:fallback warn
+
+// Stay on claude for this call: a spent or offline claude throws, codex is never asked.
+await app.promptGen.generate({ prompt: "ok?" }, { provider: "claude", fallback: [] });
 ```
 
 ## Lanes

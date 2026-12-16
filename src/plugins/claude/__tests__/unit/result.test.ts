@@ -9,6 +9,11 @@ const NOT_LOGGED_IN =
   "[ai] Claude CLI is not logged in.\n  Run claude and /login, or use another provider.";
 const LIMIT =
   "[ai] Claude CLI hit its plan or rate limit.\n  Wait for the reset, or use another provider.";
+const OFFLINE =
+  "[ai] Claude CLI cannot reach its endpoint.\n  Check claude.baseUrl and that the endpoint is up, or use another provider.";
+/** What claude 2.1.347 prints with ANTHROPIC_BASE_URL on a closed port (captured 2026-12-16). */
+const CONNECTION_REFUSED =
+  "API Error: Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED)";
 
 /**
  * A finished run.
@@ -86,6 +91,40 @@ describe("parseClaudeResult", () => {
       expect(error).toBeInstanceOf(PromptGenUnavailableError);
       expect((error as PromptGenUnavailableError).reason).toBe("limit");
       expect((error as Error).message).toBe(LIMIT);
+    }
+  });
+
+  it("maps the real closed-port text (stderr, exit 1) to unavailable 'offline'", () => {
+    // Bug: a stopped proxy surfaced as a terminal error, so the caller could not wait and retry.
+    const error = failureOf(run("", 1, `${CONNECTION_REFUSED}\n`));
+
+    expect(error).toBeInstanceOf(PromptGenUnavailableError);
+    expect((error as PromptGenUnavailableError).reason).toBe("offline");
+    expect((error as Error).message).toBe(OFFLINE);
+  });
+
+  it("maps the real closed-port JSON result (exit 1) to unavailable 'offline'", () => {
+    // claude --output-format json, same run: is_error, api_error "connection_failed", no status.
+    const stdout = claudeJson({
+      is_error: true,
+      result: CONNECTION_REFUSED,
+      api_error: "connection_failed",
+      // eslint-disable-next-line unicorn/no-null -- the CLI sends null, not a missing key
+      api_error_status: null
+    });
+
+    expect((failureOf(run(stdout, 1)) as PromptGenUnavailableError).reason).toBe("offline");
+  });
+
+  it("maps offline wording in a JSON error result to 'offline'", () => {
+    for (const result of [
+      CONNECTION_REFUSED,
+      "API Error: Unable to connect to API",
+      'API Error: 529 {"type":"error","error":{"type":"overloaded_error"}}',
+      "proxy is draining"
+    ]) {
+      const error = failureOf(run(claudeJson({ is_error: true, result }), 1));
+      expect((error as PromptGenUnavailableError).reason).toBe("offline");
     }
   });
 
