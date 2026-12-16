@@ -65,13 +65,21 @@ const claudeOutputSchema = z.object({
 type ClaudeOutput = z.infer<typeof claudeOutputSchema>;
 
 /** Why a provider cannot serve now. */
-type UnavailableReason = "auth" | "limit";
+type UnavailableReason = "auth" | "limit" | "offline";
 
 /** Result or stderr wording that means "not logged in". */
 const AUTH_PATTERN = /not logged in|\/login|invalid api key/i;
 
 /** Result or stderr wording that means "plan or rate limit". */
 const LIMIT_PATTERN = /usage limit|limit reached|hit your limit|rate limit/i;
+
+/**
+ * Result or stderr wording that means "the endpoint is down or draining", e.g. a
+ * local proxy that is not running. claude 2.1.347 prints, for a closed port:
+ * "API Error: Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED)".
+ */
+const OFFLINE_PATTERN =
+  /ECONNREFUSED|connection refused|unable to connect to api|overloaded_error|draining/i;
 
 /** HTTP statuses of an auth failure. */
 const AUTH_STATUSES: ReadonlySet<number> = new Set([401, 403]);
@@ -89,7 +97,9 @@ const BY_HAND = "Run the same claude -p by hand to see the full output.";
 const UNAVAILABLE_MESSAGES: Record<UnavailableReason, string> = {
   auth: "[ai] Claude CLI is not logged in.\n  Run claude and /login, or use another provider.",
   limit:
-    "[ai] Claude CLI hit its plan or rate limit.\n  Wait for the reset, or use another provider."
+    "[ai] Claude CLI hit its plan or rate limit.\n  Wait for the reset, or use another provider.",
+  offline:
+    "[ai] Claude CLI cannot reach its endpoint.\n  Check claude.baseUrl and that the endpoint is up, or use another provider."
 };
 
 /** Prefix of every schema-mismatch error. */
@@ -103,10 +113,11 @@ const FENCE_PATTERN = /^```(?:json)?[^\S\n]*\n([\s\S]*)\n```$/;
  *
  * @param text - Result text or stderr.
  * @param status - `api_error_status`, when known.
- * @returns "auth", "limit", or undefined for an ordinary failure.
+ * @returns "auth", "limit", "offline", or undefined for an ordinary failure.
  * @example
  * ```ts
  * unavailableReason("Not logged in · Please run /login", null); // => "auth"
+ * unavailableReason("API Error: Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED)", null); // => "offline"
  * ```
  */
 function unavailableReason(text: string, status?: number | null): UnavailableReason | undefined {
@@ -115,7 +126,9 @@ function unavailableReason(text: string, status?: number | null): UnavailableRea
   if (isAuth) return "auth";
 
   const isLimit = LIMIT_PATTERN.test(text) || status === LIMIT_STATUS;
-  return isLimit ? "limit" : undefined;
+  if (isLimit) return "limit";
+
+  return OFFLINE_PATTERN.test(text) ? "offline" : undefined;
 }
 
 /**
@@ -159,7 +172,7 @@ function readOutput(stdout: string): ClaudeOutput | undefined {
  * Error for a JSON result with `is_error` true.
  *
  * @param output - The parsed result.
- * @returns Unavailable for auth/limit, else terminal with the first line.
+ * @returns Unavailable for auth/limit/offline, else terminal with the first line.
  * @example
  * ```ts
  * reportedError({ is_error: true, result: "Overloaded." }).message; // => "[ai] Claude returned an error: Overloaded.\n  …"
@@ -211,7 +224,7 @@ function exitError(run: ClaudeRun): Error {
  *
  * @param run - The finished run.
  * @returns The answer text, the structured output if any, list price and token usage (cache tokens included; the reported cache counts only when the CLI sent them).
- * @throws {PromptGenUnavailableError} With reason "auth" or "limit" when claude cannot serve.
+ * @throws {PromptGenUnavailableError} With reason "auth", "limit" or "offline" when claude cannot serve.
  * @throws {TerminalProviderError} For a reported error, a failed exit, or a blank answer without structured output.
  * @example
  * ```ts

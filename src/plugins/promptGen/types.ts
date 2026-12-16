@@ -80,9 +80,11 @@ export type PromptGenApi = {
    * resumable, progress-tracked execution.
    *
    * @param request - The prompt-gen request.
-   * @param opts - Optional abort signal and provider override.
+   * @param opts - Optional abort signal, provider override and fallback override.
    * @param opts.signal - Optional abort signal; cancels the lane wait and the request.
    * @param opts.provider - Provider override for the head of the chain; defaults to `config.defaultProvider`.
+   * @param opts.fallback - Fallback override for this call, tried in order after the head; replaces
+   *   `config.fallback`. `[]` never leaves the head: its unavailable error goes back to the caller.
    * @returns The generated text and cost; `meta.provider` names the provider that answered.
    * @throws {Error} The pinned unknown-provider error when the head of the chain is unregistered
    *   (later unregistered names are skipped with a warn), the first non-unavailable error,
@@ -94,11 +96,13 @@ export type PromptGenApi = {
    * // text: the openai reply, meta.provider: "openai"
    * // With { defaultProvider: "claude", fallback: ["codex"] } and claude not logged in:
    * await app.promptGen.generate({ prompt: "ok?" }); // meta.provider: "codex", one prompt-gen:fallback warn
+   * // Stay on claude: a spent or offline claude throws PromptGenUnavailableError to the caller.
+   * await app.promptGen.generate({ prompt: "ok?" }, { provider: "claude", fallback: [] });
    * ```
    */
   generate(
     request: PromptGenRequest,
-    opts?: { signal?: AbortSignal; provider?: string }
+    opts?: { signal?: AbortSignal; provider?: string; fallback?: readonly string[] }
   ): Promise<PromptGenResult>;
   /**
    * Cost estimate without executing. Resolves the head of the chain like

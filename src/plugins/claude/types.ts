@@ -13,11 +13,14 @@ import type {
 
 /**
  * claude plugin configuration: which CLI to run, the model fallback and
- * exact-id overrides, the per-call timeout, and where per-call temp dirs live.
+ * exact-id overrides, the per-call timeout, where per-call temp dirs live,
+ * and an optional endpoint for the CLI.
  *
  * @example
  * ```ts
  * createApp({ pluginConfigs: { claude: { bin: "claude", textModel: "sonnet", timeoutMs: 120_000 } } });
+ * // Route every claude -p call through a local proxy:
+ * createApp({ pluginConfigs: { claude: { baseUrl: "http://127.0.0.1:3456" } } });
  * ```
  */
 export type Config = {
@@ -31,6 +34,12 @@ export type Config = {
   timeoutMs: number;
   /** Root for per-call temp dirs; "" = os.tmpdir(). Default: "". Kept outside the repo so no project CLAUDE.md is loaded. */
   workDir: string;
+  /**
+   * Endpoint the CLI talks to, set as `ANTHROPIC_BASE_URL` on the child only,
+   * e.g. a local account-rotating proxy at `http://127.0.0.1:3456`. Absent: the
+   * CLI's own endpoint. An inherited `ANTHROPIC_BASE_URL` never reaches the child.
+   */
+  baseUrl?: string;
 };
 
 /**

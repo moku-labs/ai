@@ -51,10 +51,11 @@ export function createPromptGenApi(ctx: PromptGenContext): PromptGenApi {
   return {
     generate: async (
       request: PromptGenRequest,
-      opts?: { signal?: AbortSignal; provider?: string }
+      opts?: { signal?: AbortSignal; provider?: string; fallback?: readonly string[] }
     ) => {
       const head = resolveProviderName(ctx, opts?.provider);
-      const chain: ProviderChain = [head, ...fallbackAfter(ctx, head)];
+      // A per-call fallback replaces config.fallback; [] keeps the call on its head.
+      const chain: ProviderChain = [head, ...(opts?.fallback ?? fallbackAfter(ctx, head))];
       return generateFrom(ctx, chain, request, toSignalOptions(opts));
     },
 

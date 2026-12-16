@@ -92,7 +92,8 @@ async function answerIn(
     cwd: call.dir,
     stdin: prompt,
     timeoutMs: ctx.config.timeoutMs,
-    ...(call.signal === undefined ? {} : { signal: call.signal })
+    ...(call.signal === undefined ? {} : { signal: call.signal }),
+    ...(ctx.config.baseUrl === undefined ? {} : { baseUrl: ctx.config.baseUrl })
   });
   return parseClaudeResult(run);
 }
