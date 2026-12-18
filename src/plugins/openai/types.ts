@@ -104,6 +104,8 @@ export type Config = {
   promptGenTimeoutMs: number;
   /** Request timeout for image calls (high quality runs for tens of seconds), ms. */
   imageTimeoutMs: number;
+  /** Request timeout for one model call of a watch, ms. */
+  watchTimeoutMs: number;
   /** Image price overrides by the sent model id, merged field by field over the bundled row; `estimateUsd` is replaced whole. */
   imagePriceOverrides: Record<string, Partial<ImagePrice>>;
   /** Price overrides by model, merged field by field over the bundled table. */
@@ -343,6 +345,89 @@ export type OpenaiResponsesRequestBody = {
   tool_choice?: OpenaiToolChoice;
 };
 
+/** A video of a watch, read by the caller: the id a read names. */
+export type OpenaiVideoReference = {
+  /** Part kind. */
+  type: "input_video_reference";
+  /** The caller answers the reads; nothing is uploaded. */
+  execution: "client";
+  /** The caller's id of the video. */
+  video_id: string;
+};
+
+/** The first message of a watch: pictures after their labels, the videos, then the prompt. */
+export type OpenaiWatchMessage = {
+  /** Item kind. */
+  type: "message";
+  /** Who speaks. */
+  role: "user";
+  /** The parts, in order. */
+  content: Array<
+    | { type: "input_text"; text: string }
+    | { type: "input_image"; image_url: string; detail: "high" }
+    | OpenaiVideoReference
+  >;
+};
+
+/** Facts of a video, the answer to a metadata call. */
+export type OpenaiVideoMetadata = {
+  duration_seconds: number;
+  width: number;
+  height: number;
+  source_fps: number;
+  has_audio: boolean;
+};
+
+/** The frames and the sound of a read, as base64 data URLs. */
+export type OpenaiVideoMedia = {
+  /** Frames in strictly increasing order; absent when none were asked for. */
+  frames?: { timestamp_seconds: number; image_url: string }[];
+  /** The sound; absent when none was asked for or there is none. */
+  audio?: { start_seconds: number; audio_url: string };
+};
+
+/** The answer to one call of the model: the facts, the media, or words that say why not. */
+export type OpenaiVideoOutput =
+  | {
+      type: "video_metadata_call_output";
+      execution: "client";
+      call_id: string;
+      output: OpenaiVideoMetadata | string;
+    }
+  | {
+      type: "video_read_call_output";
+      execution: "client";
+      call_id: string;
+      status: "completed";
+      output: OpenaiVideoMedia | string;
+    };
+
+/**
+ * Request body of one model call of a watch, also sent by `responses.create`.
+ * The installed SDK's types predate `video_read`; the SDK sends every key.
+ */
+export type OpenaiWatchRequestBody = {
+  /** The model id. */
+  model: string;
+  /** The first message, then every answer as it came and the outputs of its calls. */
+  input: Array<OpenaiWatchMessage | OpenaiOutputItem | OpenaiVideoOutput>;
+  /** Never stored on OpenAI's side: the conversation goes whole with every call. */
+  store: false;
+  /** The encrypted reasoning, sent back with the next call. */
+  include: ["reasoning.encrypted_content"];
+  /** Reasoning effort. */
+  reasoning: { effort: OpenaiWatchEffort };
+  /** Output token cap, reasoning included. */
+  max_output_tokens: number;
+  /** The video tool, answered by the caller. */
+  tools: [{ type: "video_read"; execution: "client" }];
+  /** `"none"` on the call that must answer; omitted otherwise. */
+  tool_choice?: "none";
+};
+
+/** Reasoning effort of a watch. */
+export type OpenaiWatchEffort = "low" | "medium" | "high" | "xhigh" | "max";
+
 /** An `output_text` part of an answer message. */
 export type OpenaiOutputText = { type: "output_text"; text: string };
 
@@ -548,7 +633,7 @@ export type OpenaiClient = {
      * @returns The answer.
      */
     create(
-      params: OpenaiResponsesRequestBody,
+      params: OpenaiResponsesRequestBody | OpenaiWatchRequestBody,
       options?: OpenaiCallOptions
     ): Promise<OpenaiResponse>;
   };
@@ -634,7 +719,7 @@ export type FlaggedProviderError = FlaggedProviderErrorClass;
 
 /**
  * Domain context for the openai plugin's extracted files (api.ts, client.ts,
- * prices.ts, the four handlers). The framework's exported `PluginCtx` helper
+ * prices.ts, the five handlers). The framework's exported `PluginCtx` helper
  * gives `config`/`state`/`emit`; this plugin also needs `require` (narrowed
  * to its one dependency, `registry`) plus the `env`/`log` core APIs, which
  * `PluginCtx` intentionally omits (mock with matching structural APIs per

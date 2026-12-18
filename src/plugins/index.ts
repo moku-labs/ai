@@ -32,6 +32,7 @@ export { translatePlugin } from "./translate";
 export { upscalePlugin } from "./upscale";
 export { videoPlugin } from "./video";
 export { voiceoverPlugin } from "./voiceover";
+export { watchPlugin } from "./watch";
 
 // ─── Plugin Types (namespace re-exports) ─────────────────────
 // Consumers access types as PluginName.Config, PluginName.Api, etc.
@@ -61,3 +62,4 @@ export * as Translate from "./translate/types";
 export * as Upscale from "./upscale/types";
 export * as Video from "./video/types";
 export * as Voiceover from "./voiceover/types";
+export * as Watch from "./watch/types";

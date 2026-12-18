@@ -11,7 +11,7 @@ Contents:
 3. Core plugins: journal, store, limits (full types + APIs)
 4. Regular plugins: registry, buildfile, runner, voiceover, dialogue, translate, promptGen,
    image, video, elevenlabs, openai, codex, claude, compose, cli, asset, ark, music, fal,
-   apimodels, sfx, sprite, upscale (full types + APIs)
+   apimodels, sfx, sprite, upscale, watch (full types + APIs)
 5. Complete event catalog
 6. Config schema (every field, type, default)
 7. Complete usage examples
@@ -48,7 +48,7 @@ const framework = createCore(coreConfig, {
   plugins: [                                  // regular plugins, dependency order (dialogue after voiceover)
     registryPlugin, buildfilePlugin, runnerPlugin, voiceoverPlugin, dialoguePlugin, translatePlugin,
     promptGenPlugin, imagePlugin, videoPlugin, musicPlugin, upscalePlugin, sfxPlugin, spritePlugin, assetPlugin,
-    elevenlabsPlugin, openaiPlugin, codexPlugin, claudePlugin, falPlugin,
+    watchPlugin, elevenlabsPlugin, openaiPlugin, codexPlugin, claudePlugin, falPlugin,
     apimodelsPlugin, arkPlugin, composePlugin, cliPlugin
   ],
   pluginConfigs: {
@@ -97,7 +97,7 @@ stop → process.exit(code). Project config:
 Key facts:
 - Regular plugin APIs mount on the app BY NAME: app.registry, app.buildfile,
   app.runner, app.voiceover, app.dialogue, app.translate, app.promptGen, app.image, app.video,
-  app.music, app.upscale, app.sfx, app.sprite, app.asset, app.elevenlabs, app.openai, app.codex, app.claude, app.fal,
+  app.music, app.upscale, app.sfx, app.sprite, app.asset, app.watch, app.elevenlabs, app.openai, app.codex, app.claude, app.fal,
   app.apimodels, app.ark, app.compose, app.cli. Core APIs mount too (app.limits, ...).
   There is NO `app.plugins.<name>` indirection.
 - App base methods: start(), stop(), emit(), require(), has(). There is NO `app.on` —
@@ -120,7 +120,7 @@ Value exports:
   claudePlugin, cliPlugin, codexPlugin, composePlugin, dialoguePlugin, elevenlabsPlugin, falPlugin,
   imagePlugin, journalPlugin, limitsPlugin, musicPlugin, openaiPlugin, promptGenPlugin,
   registryPlugin, runnerPlugin, sfxPlugin, spritePlugin, storePlugin, translatePlugin,
-  upscalePlugin, videoPlugin, voiceoverPlugin
+  upscalePlugin, videoPlugin, voiceoverPlugin, watchPlugin
 - Error classes as runtime values, for `instanceof` (src/index.ts, `export * as`):
   ElevenlabsErrors, OpenaiErrors, ArkErrors, FalErrors, ApimodelsErrors (each
   RetryableProviderError, TerminalProviderError, FlaggedProviderError; ElevenlabsErrors also
@@ -1240,10 +1240,11 @@ a paid ElevenLabs plan. The default provider of music stays fal; name `provider:
 4.10 openai — app.openai (Complex tier; depends: [registryPlugin])
 --------------------------------------------------------------------------------
 Provider adapter via the official `openai` SDK (fetch-based; SDK retries disabled with
-maxRetries: 0 — the runner owns retry timing). onInit registers FOUR handlers:
+maxRetries: 0 — the runner owns retry timing). onInit registers FIVE handlers:
 ("voiceover","openai") tts/handler.ts · ("translate","openai") translate/handler.ts ·
 ("prompt-gen","openai") prompt-gen/handler.ts · ("image","openai") image/handler.ts,
-registered with { default: false } (see Image below). Lazy client (constructed on first
+registered with { default: false } (see Image below) · ("watch","openai") watch/handler.ts
+(see Watch below). Lazy client (constructed on first
 execute; info()/estimate() never touch it). Chat estimates use a chars/4 token
 heuristic; actual cost is usage-based when reported, heuristic fallback otherwise.
 Translate uses a fixed system prompt with temperature: 0 and never sets
@@ -1258,6 +1259,7 @@ export type Config = {
   timeoutMs: number;                   // default 60_000 (SDK client timeout)
   priceOverrides: Record<string, { inputPerM?: number; outputPerM?: number; ttsPerMChars?: number }>;
   imageTimeoutMs: number;              // default 300_000 (per images.edit / images.generate call)
+  watchTimeoutMs: number;              // default 600_000 (per model call of a watch)
   imagePriceOverrides: Record<string, Partial<ImagePrice>>; // keyed by the SENT id, e.g. "gpt-image-2.6-sunburst"
 };
 export type PriceTable = Record<string, { inputPerM?: number; outputPerM?: number; ttsPerMChars?: number }>;
@@ -1325,6 +1327,23 @@ with provider: "openai".
 - Errors: 401/403 → Terminal with that status, 429 → Retryable 429, moderation_blocked →
   Flagged. A timeout (imageTimeoutMs) is a Terminal 408, never retried: the call may already
   be billed.
+
+Watch ("watch","openai"), contract in 4.15.1:
+- Model gpt-6.3-astra only (or openai/gpt-6.3-astra), 8 / 0.4 cached / 10 write 30m / 20 write
+  12h / 40 out USD per 1M; above 272K input tokens the input side x2, the output x1.5.
+- Responses API, tools [{ type: "video_read", execution: "client" }], store: false, the
+  encrypted reasoning sent back. Last turn and after the cost limit: tool_choice "none".
+- params.reasoning low|medium|high|xhigh|max (default medium); params.max_tokens (default
+  12_000) per call. Other params are ignored.
+- Said to the model in words instead of failing: a start outside the video, no frame or
+  no sound returned, a failed read, a read over OpenAI's limits (16,384 frames, 50 MiB a
+  frame, 20 minutes or 50 MiB of sound), a full conversation (64 MiB of sound, 400 MiB of
+  data URLs), the budget used.
+- 429, 5xx and network errors are sent again twice, after 8 s and 16 s or a longer
+  Retry-After. Terminal: timeout 408 (may be billed), credit or spend limit 402 (code in
+  the message), bad request 400 before any call, an answer without token counts. A
+  refusal is Flagged.
+- Not verified live.
 
 --------------------------------------------------------------------------------
 4.11 codex — app.codex (Complex tier; depends: [registryPlugin])
@@ -1756,6 +1775,143 @@ input before any upload with a terminal 400.
 Errors: `[ai] No asset provider named "<name>" is registered.\n  Available: <list or "none">.`
 (also for a value that fails isAssetHandler) · `[ai] Not an asset record: <reason>.\n  Expected
 JSON with assetId, provider, account, groupId, registeredAt.`
+
+--------------------------------------------------------------------------------
+4.15.1 watch — app.watch (Standard tier; depends: [registryPlugin]; stateless)
+--------------------------------------------------------------------------------
+Owns the "watch" task contract: a model watches videos with their sound. It asks for a
+stretch, the caller's reader gives the frames and the sound, and it asks again until it
+answers. The package runs no ffmpeg and opens no video file. contract.ts imports nothing.
+
+```ts
+export type WatchVideo = {
+  id: string;
+  durationSec: number;
+  fromSec?: number;
+  width: number;
+  height: number;
+  fps: number;
+  hasAudio: boolean;
+};
+
+export type WatchPicture = {
+  path: string;
+  mimeType: string;
+  label?: string;
+};
+
+export type WatchRequest = {
+  model: string;
+  prompt: string;
+  videos: WatchVideo[];
+  pictures?: WatchPicture[];
+  maxCostUsd: number;
+  maxTurns?: number;
+  params?: Record<string, unknown>;
+};
+
+export type WatchEstimateRequest = Pick<WatchRequest, "model" | "maxCostUsd">;
+
+export type WatchReadRequest = {
+  video: string;
+  fromSec: number;
+  toSec: number;
+  frames?: {
+    fps?: number;
+    crop?: { x: number; y: number; width: number; height: number };
+    size?: { width: number; height: number };
+  };
+  audio: boolean;
+};
+
+export type WatchMedia = {
+  frames?: {
+    fps: number;
+    images: Uint8Array[];
+    mimeType?: "image/jpeg" | "image/png";
+  };
+  audio?: Uint8Array;
+};
+
+export type WatchReader = (read: WatchReadRequest, signal?: AbortSignal) => Promise<WatchMedia>;
+
+export type WatchUsage = {
+  promptTokens: number;
+  completionTokens: number;
+  cachedTokens: number;
+  cacheWriteTokens: number;
+};
+
+export type WatchTurn = {
+  costUsd: number;
+  usage: WatchUsage;
+  answer: unknown;
+};
+
+export type WatchStep = (
+  key: string,
+  work: (signal?: AbortSignal) => Promise<WatchTurn>
+) => Promise<WatchTurn>;
+
+export type WatchRead = {
+  video: string;
+  fromSec: number;
+  toSec: number;
+  frames: number;
+  fps: number;
+  cropped: boolean;
+  audioSec: number;
+};
+
+export type WatchStretch = { fromSec: number; toSec: number };
+
+export type WatchGap = {
+  video: string;
+  picture: WatchStretch[];
+  audio: WatchStretch[];
+};
+
+export type WatchResult = {
+  text: string;
+  finishReason: "stop" | "length" | "other";
+  costUsd: number;
+  usage: WatchUsage;
+  turns: number;
+  reads: WatchRead[];
+  notWatched: WatchGap[];
+  meta?: Record<string, unknown>;
+};
+
+export type WatchOptions = {
+  read: WatchReader;
+  step?: WatchStep;
+  signal?: AbortSignal;
+};
+
+export type WatchHandler = {
+  estimate(request: WatchEstimateRequest): { usd: number };
+  execute(request: WatchRequest, opts: WatchOptions): Promise<Omit<WatchResult, "notWatched">>;
+};
+
+export type WatchApi = {
+  generate(request: WatchRequest, opts: WatchOptions & { provider?: string }): Promise<WatchResult>;
+  estimate(request: WatchEstimateRequest, opts?: { provider?: string }): { usd: number }; // the limit
+  providers(): string[];     // registry.providers("watch")
+};
+```
+
+- maxCostUsd: once the calls cost this much the model gets no more media, and one more call
+  must answer. It is not a hard stop: the call that reached it is paid.
+- Reader: frame i is second fromSec + i / fps, at the rate the reader returns; audio is a
+  WAV that starts at fromSec. A throw is told to the model as "This read failed."; its text
+  is neither sent nor logged. An abort ends the watch.
+- Step: keys model:1, model:2, ...; a WatchTurn is plain JSON, so a journal may return a
+  saved one instead of calling work. A refused answer reaches step with its cost first.
+- notWatched is counted from reads: the picture whole (no crop) at 4 fps or more, and the
+  sound; holes of 0.25 s and less are let go.
+- One watch holds one place of the lane watch/<provider>/default. No build item: a build
+  file has no reader, so `task: watch` is refused at $0.
+Errors: `[ai] No watch provider named "<name>" is registered.\n  Available: <list or "none">.`
 
 --------------------------------------------------------------------------------
 4.16 ark — app.ark (Complex tier; depends: [registryPlugin])
@@ -2486,7 +2642,7 @@ Per-item stream records — app.runner.events(opts?), AsyncIterable<RunEvent>, a
 
 Structured log events (ctx.log; diagnostics, not bus events): runner:stale-item,
 elevenlabs:voiceover:done/failed, elevenlabs:music:done/failed, openai:tts:done/failed, openai:translate:done/failed,
-openai:prompt-gen:done/failed, codex:image:done, codex:prompt-gen:done,
+openai:prompt-gen:done/failed, openai:watch:turn/retry/read-failed/done/failed, codex:image:done, codex:prompt-gen:done,
 claude:prompt-gen:done, ark:video:submitted/done/failed, ark:asset:group-created
 (warn), ark:asset:registered, ark:asset:refused (warn), ark:negative:ignored (warn),
 fal:video|image|music:submitted/done/failed, fal:sfx|sprite:submitted/done,
@@ -2573,6 +2729,7 @@ openai:
   baseUrl?: string = undefined                 — SDK default endpoint when omitted
   models: { tts: string; chat: string } = { tts: "gpt-4o-mini-tts", chat: "gpt-4o-mini" }
   timeoutMs: number = 60_000
+  watchTimeoutMs: number = 600_000
   priceOverrides: Record<string, { inputPerM?: number; outputPerM?: number; ttsPerMChars?: number }> = {}
 
 codex:
@@ -2623,6 +2780,9 @@ fal:
 asset:
   defaultProvider: string = "ark"
   pollIntervalMs: number = 3000                — facade poll cadence (Ark GetAsset guidance)
+
+watch:
+  defaultProvider: string = "openai"
 
 apimodels:
   apiKeyEnv: string = "APIMODELS_API_KEY"
@@ -2917,6 +3077,11 @@ Pinned message catalog (verbatim, interpolations in <>):
 - [ai] OPENAI_API_KEY is not set.\n  Export it or set config.apiKeyEnv to the variable that holds your key.
 - [ai] Compose could not produce a valid build file after <n> attempts.\n  Refine the prompt or write the build file manually with "moku new".
 - [ai] No asset provider named "<name>" is registered.\n  Available: <list or "none">.
+- [ai] No watch provider named "<name>" is registered.\n  Available: <list or "none">.
+- [ai] openai watch <problem>.\n  <what to do>   (400, before any call)
+- [ai] OpenAI watch request timed out.\n  The call may be billed; it is not retried.
+- [ai] OpenAI has insufficient quota (<code>).\n  Add credit or raise the limit; it is not retried.
+- [ai] OpenAI returned an unreadable answer (<code or "no code">).\n  Its cost is not known.
 - [ai] No music provider named "<name>" is registered.\n  Available: <list or "none">.
 - [ai] No upscale provider named "<name>" is registered.\n  Available: <list or "none">.
   (same shape for sfx / sprite)
@@ -2986,12 +3151,13 @@ everything it depends on):
  10. sfx           (deps: registry)                      Standard
  11. sprite        (deps: registry)                      Standard
  12. asset         (deps: registry)                      Standard
+     watch         (deps: registry), registered right after asset  Standard
  13. elevenlabs    (deps: registry) — onInit registers ("voiceover","elevenlabs"),
                     ("sfx","elevenlabs"), ("music","elevenlabs"),
                     ("dialogue","elevenlabs")                                        Complex
  14. openai        (deps: registry) — onInit registers ("voiceover","openai"),
                     ("translate","openai"), ("prompt-gen","openai"),
-                    ("image","openai", { default: false })                           Complex
+                    ("image","openai", { default: false }), ("watch","openai")       Complex
  15. codex         (deps: registry) — ("image","codex"), ("prompt-gen","codex")     Complex
  16. claude        (deps: registry) — ("prompt-gen","claude")                       Complex
  17. fal           (deps: registry) — ("video","fal"), ("image","fal"),
@@ -3006,7 +3172,7 @@ everything it depends on):
 ASCII graph (A --> B means A depends on B):
 
   runner ----> registry        runner ----> buildfile
-  voiceover, dialogue, translate, promptGen, image, video, music, upscale, sfx, sprite, asset -> registry
+  voiceover, dialogue, translate, promptGen, image, video, music, upscale, sfx, sprite, asset, watch -> registry
   elevenlabs, openai, codex, claude, fal, apimodels, ark ---------------> registry
   compose ---> buildfile       compose ---> promptGen
   cli -------> runner          cli --------> buildfile    cli --------> compose

@@ -10,6 +10,7 @@ import type { ChatMessage } from "../../../promptGen/contract";
 import { registryPlugin } from "../../../registry";
 import { translatePlugin } from "../../../translate";
 import { voiceoverPlugin } from "../../../voiceover";
+import { watchPlugin } from "../../../watch";
 import { FlaggedProviderError } from "../../errors";
 import { openaiPlugin } from "../../index";
 
@@ -200,6 +201,7 @@ function buildFramework(dbPath: string, withApiKey: boolean) {
       translatePlugin,
       promptGenPlugin,
       imagePlugin,
+      watchPlugin,
       openaiPlugin
     ],
     pluginConfigs: {
@@ -344,6 +346,62 @@ describe("openai integration", () => {
     expect([...result.image]).toEqual([9, 8, 7]);
     expect(result.mimeType).toBe("image/png");
     expect(result.costUsd).toBeGreaterThan(0);
+
+    await app.stop();
+  });
+
+  it("watches a video through app.watch.generate(): the SDK sends video_read and the media as they are", async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    const usage = { input_tokens: 1000, output_tokens: 100 };
+    const call = {
+      type: "video_read_call",
+      execution: "client",
+      call_id: "c1",
+      video_id: "take",
+      start_seconds: 0,
+      end_seconds: 2,
+      modalities: ["frames"],
+      frames: { fps: 4 }
+    };
+    const message = { type: "message", content: [{ type: "output_text", text: "A cat." }] };
+    vi.stubGlobal("fetch", async (_url: unknown, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+      const output = bodies.length === 1 ? [call] : [message];
+      return Response.json({ object: "response", status: "completed", output, usage });
+    });
+    const app = buildFramework(dbPath, true).createApp();
+    await app.start();
+
+    const result = await app.watch.generate(
+      {
+        model: "gpt-6.3-astra",
+        prompt: "What is in take?",
+        videos: [{ id: "take", durationSec: 2, width: 64, height: 64, fps: 24, hasAudio: false }],
+        maxCostUsd: 1
+      },
+      {
+        read: async () => ({
+          frames: { fps: 4, images: Array.from({ length: 8 }, () => new Uint8Array([1])) }
+        })
+      }
+    );
+
+    expect(bodies[0]).toMatchObject({
+      store: false,
+      tools: [{ type: "video_read", execution: "client" }]
+    });
+    expect(bodies[1]?.input).toMatchObject([
+      { type: "message" },
+      call,
+      { type: "video_read_call_output", call_id: "c1", output: { frames: { length: 8 } } }
+    ]);
+    expect(result).toMatchObject({
+      text: "A cat.",
+      costUsd: 0.024,
+      turns: 2,
+      notWatched: [],
+      meta: { model: "gpt-6.3-astra", provider: "openai" }
+    });
 
     await app.stop();
   });

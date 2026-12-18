@@ -17,7 +17,9 @@ import type { OpenaiLocalImage } from "./types";
  * // => ["data:image/png;base64,iVBORw0KGgo…"]
  * ```
  */
-export function readImageDataUrls(images: readonly OpenaiLocalImage[]): Promise<string[]> {
+export function readImageDataUrls(
+  images: readonly Pick<OpenaiLocalImage, "path" | "mimeType">[]
+): Promise<string[]> {
   return Promise.all(
     images.map(async image => {
       const bytes = await readFile(image.path);
