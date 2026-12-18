@@ -35,7 +35,7 @@ the three-layer Moku model).
   dedups the item before anything is billed. The guarantee is
   `spend ≤ done items + items dispatching at kill`.
 - **Any task × any provider.** Task plugins own capability contracts
-  (`voiceover`, `dialogue`, `translate`, `prompt-gen`, `image`, `video`, `music`, `upscale`, `sfx`, `sprite`, `asset`); provider plugins
+  (`voiceover`, `dialogue`, `translate`, `prompt-gen`, `image`, `video`, `music`, `upscale`, `sfx`, `sprite`, `asset`, `watch`); provider plugins
   (`elevenlabs`, `openai`, `codex`, `claude`, `fal`, `apimodels`, `ark`) register handlers with a dumb registry. Neither imports the other — consumer apps
   add both without touching the framework.
 - **Incremental by default.** Every item has an artifact key (`sha256` of task,
@@ -165,7 +165,7 @@ plugins mount their APIs on the app by name (`app.runner`, `app.cli`, …).
 | [`translate`](./src/plugins/translate/README.md) | Standard | regular (`app.translate`) | Owns the `"translate"` task contract + one-off facade. |
 | [`promptGen`](./src/plugins/promptGen/README.md) | Standard | regular (`app.promptGen`) | Owns the `"prompt-gen"` task contract + one-off facade (backs `compose`); `fallback` chain to the next provider when one is unavailable. Tool calling: `messages`, `tools`, `toolChoice`, `cacheSystem`, typed `usage` (served by `fal`, `openai` and `anthropic`), and `runToolLoop`, a tool loop the caller journals, with a rolling prompt-cache breakpoint on the conversation (`cache`). |
 | [`elevenlabs`](./src/plugins/elevenlabs/README.md) | Complex | regular (`app.elevenlabs`) | ElevenLabs provider — registers `("voiceover", "elevenlabs")`, `("dialogue", "elevenlabs")` (model named by the item, `eleven_v4` recommended; one request per scene, cut into one mp3/wav per line), `("sfx", "elevenlabs")` and `("music", "elevenlabs")` (models `music_v1`, `music_v2`, `music_v2_5`, needs a paid ElevenLabs plan); price table, output formats, retry-taxonomy errors. |
-| [`openai`](./src/plugins/openai/README.md) | Complex | regular (`app.openai`) | OpenAI provider — registers voiceover, translate, and prompt-gen handlers via the official SDK; prompt-gen runs on the Responses API (GPT-6, images, schema output, reasoning effort, tools, cache-aware cost). |
+| [`openai`](./src/plugins/openai/README.md) | Complex | regular (`app.openai`) | OpenAI provider — registers voiceover, translate, prompt-gen, image and watch handlers via the official SDK; prompt-gen runs on the Responses API (GPT-6, images, schema output, reasoning effort, tools, cache-aware cost); watch runs `gpt-6.3-astra` with `video_read`. |
 | [`anthropic`](./src/plugins/anthropic/README.md) | Complex | regular (`app.anthropic`) | Anthropic provider — registers the prompt-gen handler over the Messages API via the official SDK (Claude 5 models, images, schema output, effort, tools with thinking replay, prompt caching, cache-aware cost). |
 | [`compose`](./src/plugins/compose/README.md) | Standard | regular (`app.compose`) | Natural language → validated build file, with an LLM repair loop that can never emit an invalid spec. |
 | [`image`](./src/plugins/image/README.md) | Standard | regular (`app.image`) | Owns the `"image"` task contract + one-off facade. |
@@ -175,6 +175,7 @@ plugins mount their APIs on the app by name (`app.runner`, `app.cli`, …).
 | [`sfx`](./src/plugins/sfx/README.md) | Standard | regular (`app.sfx`) | Owns the `"sfx"` task contract (`execute` only, always mp3) + one-off facade. `SfxRequest.model` is required. |
 | [`sprite`](./src/plugins/sprite/README.md) | Standard | regular (`app.sprite`) | Owns the `"sprite"` task contract — cut a `$ref`'d image into a trimmed, transparent PNG — + one-off facade and the pixel step `processSprite`. |
 | [`asset`](./src/plugins/asset/README.md) | Standard | regular (`app.asset`) | Owns the `"asset"` task contract — register a portrait with a provider, get an `AssetRecord` that video items `$ref` — + one-off facade. |
+| [`watch`](./src/plugins/watch/README.md) | Standard | regular (`app.watch`) | Owns the `"watch"` task contract — a model watches videos with their sound through the caller's reader, under a cost limit — + facade. `notWatched` names what it did not get. |
 | [`codex`](./src/plugins/codex/README.md) | Complex | regular (`app.codex`) | Image and prompt-gen provider over the local Codex CLI (`codex exec`), plan-billed. |
 | [`claude`](./src/plugins/claude/README.md) | Complex | regular (`app.claude`) | Prompt-gen provider over the local Claude Code CLI (`claude -p`), plan-billed. |
 | [`fal`](./src/plugins/fal/README.md) | Complex | regular (`app.fal`) | Six tasks over one fal key, client, upload cache and price table, plus the `call` handler: one fal queue endpoint as it is, priced by a `call:<endpoint>` row (`moku call`). Video: Seedance, MiniMax H3, Kling, Wan, Veo, Vidu, Gemini Omni. Image: Nano Banana Pro, Nano Banana 2.1, Seedream 4.5, GPT Image 2.5. Prompt-gen: fal's OpenRouter router. Music: ElevenLabs Music v2.5, Stable Audio 2.5. Sfx: ElevenLabs SFX v2. Sprite: BiRefNet matte. `app.fal.models(task)` lists each task's models with prices. `app.fal.upload(file, opts?)` uploads a local file to storage and returns `{ url }`. |
@@ -573,6 +574,7 @@ Defaults below are the shipped values; see each plugin's README for full semanti
 | | `models` | `{ tts: string; chat: string }` | `{ tts: "gpt-4o-mini-tts", chat: "gpt-4o-mini" }` |
 | | `timeoutMs` | `number` | `60_000` |
 | | `promptGenTimeoutMs` | `number` | `900_000` |
+| | `watchTimeoutMs` | `number` | `600_000` |
 | | `priceOverrides` | `Record<string, Partial<ModelPrice>>` (input, cached input, cache writes 30m / 12h, output, tts chars) | `{}` |
 | `anthropic` | `apiKeyEnv` | `string` | `"ANTHROPIC_API_KEY"` |
 | | `baseUrl` | `string?` | `undefined` (SDK default) |
@@ -591,6 +593,7 @@ Defaults below are the shipped values; see each plugin's README for full semanti
 | `sprite` | `defaultProvider` | `string` | `"fal"` |
 | `asset` | `defaultProvider` | `string` | `"ark"` |
 | | `pollIntervalMs` | `number` | `3000` |
+| `watch` | `defaultProvider` | `string` | `"openai"` |
 | `codex` | `bin` | `string` | `"codex"` |
 | | `model` | `string` | `"gpt-6-astra"` |
 | | `reasoningEffort` | `string` | `"low"` |
@@ -723,6 +726,7 @@ flowchart LR
     MU["music"]
     UP["upscale"]
     AS["asset"]
+    WA["watch"]
   end
   subgraph PROV["provider plugins"]
     EL["elevenlabs"]
@@ -743,17 +747,17 @@ flowchart LR
   classDef core fill:#0b7285,stroke:#08525f,color:#fff;
   classDef reg fill:#1864ab,stroke:#0d3d6e,color:#fff;
   class LOG,ENV,J,S,L core
-  class REG,BF,RN,VO,DL,TR,PG,IM,VI,MU,UP,AS,EL,OA,CX,CL,FAL,AM,ARK,CO,CLI reg
+  class REG,BF,RN,VO,DL,TR,PG,IM,VI,MU,UP,AS,WA,EL,OA,CX,CL,FAL,AM,ARK,CO,CLI reg
 ```
 
 An arrow from a group means every plugin in it has that `depends` edge: each task and
 provider plugin depends on `registry` only.
 
 The five core plugins come first, from `src/config.ts`: `log → env → journal → store →
-limits`. They have no `depends`. The 24 regular plugins follow in `src/index.ts`, every
+limits`. They have no `depends`. The 25 regular plugins follow in `src/index.ts`, every
 plugin after its dependencies:
 `registry → buildfile → runner → voiceover → dialogue → translate → promptGen → image →
-video → music → upscale → sfx → sprite → asset → elevenlabs → openai → anthropic → codex → claude →
+video → music → upscale → sfx → sprite → asset → watch → elevenlabs → openai → anthropic → codex → claude →
 fal → apimodels → ark → compose → cli`. Provider plugins register their handlers in `onInit`, so by
 the time `app.start()` resolves, every task facade sees its providers — and the
 *first*-registered provider is each task's implicit default.
@@ -821,6 +825,7 @@ bun run test:coverage      # unit + integration with coverage
   [fal](./src/plugins/fal/README.md) ·
   [apimodels](./src/plugins/apimodels/README.md) ·
   [asset](./src/plugins/asset/README.md) ·
+  [watch](./src/plugins/watch/README.md) ·
   [ark](./src/plugins/ark/README.md) ·
   [compose](./src/plugins/compose/README.md) ·
   [cli](./src/plugins/cli/README.md)

@@ -7,6 +7,16 @@ All notable changes to `@moku-labs/ai` are listed here. The format follows
 
 ### Added
 
+- **watch: a new task, with the OpenAI provider.** `app.watch.generate(request, { read, step?, signal? })`: a model
+  watches videos with their sound and answers. `gpt-6.3-astra` asks for stretches through the Responses API tool
+  `video_read`, the caller's `read` gives the frames and a WAV, and nothing is uploaded or stored. `maxCostUsd` closes
+  the reads, then one more call answers. Every model call goes through `step` with its cost, so a watch that breaks still
+  shows what was spent, and a journal can replay it. The result lists `reads` and names the rest in `notWatched`. New
+  config `openai.watchTimeoutMs` (600 000) and `watch.defaultProvider`. No live call has been made yet.
+  **Upgrade note:** an app that registers its own `("watch", "openai")` handler must remove it in the same change. The
+  registry throws on a second registration and the app does not start.
+- **openai: `gpt-6.3-astra` in the price table**, 8 / 0.40 cached / 10 and 20 cache write / 40 USD per 1M, with the
+  long-context tier. prompt-gen now treats it as a GPT-6 model too: reasoning effort, cache marks, no `temperature`.
 - **claude: teamclaude mode.** `claude: { teamclaude: { url, ensure?, bin?, pollMs? } }` puts every `claude -p` call
   behind a failure-driven gate. The gate starts open and reads no status at start or per call. A call that fails
   with `offline` or `limit` closes it and waits; ONE poll timer then reads `GET <url>/teamclaude/status` every

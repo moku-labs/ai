@@ -1,22 +1,22 @@
 # openai
 
-> OpenAI provider adapter — one plugin, four capabilities: voiceover (tts), translate, prompt-gen and image via the official `openai` SDK.
+> OpenAI provider adapter — one plugin, five capabilities: voiceover (tts), translate, prompt-gen, image and watch via the official `openai` SDK.
 
 ## Purpose
 
 `openai` is a provider plugin: it owns every OpenAI capability in the build system through the
 official fetch-based `openai` SDK (v5+, no axios). It does not define any task of its own —
-instead it implements the task-owned contracts of four task plugins and registers a handler for
+instead it implements the task-owned contracts of five task plugins and registers a handler for
 each in `onInit`: `("voiceover", "openai")` from the tts submodule, `("translate", "openai")` over
 Chat Completions, `("prompt-gen", "openai")` over the Responses API (GPT-6 tool calling
-requires Responses) and `("image", "openai")` over the Images API, registered with
-`{ default: false }`. Task facades (`app.voiceover`,
-`app.translate`, `app.promptGen`, `app.image`) and the `runner` pipeline resolve those handlers through the
+requires Responses), `("image", "openai")` over the Images API, registered with
+`{ default: false }`, and `("watch", "openai")` over the Responses API with the `video_read` tool. Task facades (`app.voiceover`,
+`app.translate`, `app.promptGen`, `app.image`, `app.watch`) and the `runner` pipeline resolve those handlers through the
 `registry` — consumers never call this plugin's handlers directly.
 
-The plugin earns its Complex tier by covering four capabilities behind one shared boundary:
+The plugin earns its Complex tier by covering five capabilities behind one shared boundary:
 submodules never import each other; the lazy SDK client (`client.ts`) and the bundled price table
-plus cost math (`prices.ts`) live at the plugin root and are shared by all four handlers. The
+plus cost math (`prices.ts`) live at the plugin root and are shared by all five handlers. The
 plugin's job is to translate each task contract into SDK calls, price every request in USD (both
 pre-flight estimates for the runner's budget gate and usage-based actual costs), and map every
 SDK failure onto the runner's retry taxonomy — with strict redaction (prompts, completions, and
@@ -34,6 +34,7 @@ Configured under the `openai` key of `pluginConfigs`.
 | `timeoutMs` | `number` | `60_000` | Request timeout for tts and translate, ms — the SDK client's own `timeout` option. A timeout surfaces as a retryable error. |
 | `promptGenTimeoutMs` | `number` | `900_000` | Request timeout for prompt-gen, ms, passed on each `responses.create` call: reasoning calls run for minutes. |
 | `imageTimeoutMs` | `number` | `300_000` | Request timeout for image calls, ms, passed on each `images.edit` / `images.generate` call. One call took 13-25 s in research2 (41 calls); high quality runs longer. A timeout is a terminal 408, see `## Image`. |
+| `watchTimeoutMs` | `number` | `600_000` | Request timeout for one model call of a watch, ms. A timeout is a terminal 408, see `## Watch`. |
 | `imagePriceOverrides` | `Record<string, Partial<ImagePrice>>` | `{}` | Image price overrides keyed by the **sent** model id (`gpt-image-2.6-sunburst`). Merged field by field over the bundled row (`textInPerM`, `imageInPerM`, `textOutPerM`, `imageOutPerM`); `estimateUsd` is one field, so it is replaced whole. |
 | `priceOverrides` | `Record<string, { inputPerM?, cachedInputPerM?, cacheWritePerM?, cacheWrite12hPerM?, outputPerM?, ttsPerMChars? }>` | `{}` | USD price overrides by model, merged field-by-field over the bundled table. Required for custom/unlisted models — an unpriced model costs $0 (prompt-gen logs `openai:prompt-gen:unpriced` once per model). |
 
@@ -69,6 +70,7 @@ over it (computed once, cached in state):
 
 | Model | Input /M | Cached input /M | Cache write 30m /M | Cache write 12h /M | Output /M | TTS /M chars |
 |-------|----------|-----------------|--------------------|--------------------|-----------|--------------|
+| `gpt-6.3-astra` | $8 | $0.40 | $10 | $20 | $40 | — |
 | `gpt-6-astra` | $10 | $1 | $12.50 | $25 | $50 | — |
 | `gpt-6.1-sol` | $2 | $0.10 | $2.50 | $5 | $10 | — |
 | `gpt-6-sol` | $2 | $0.20 | $2.50 | $5 | $10 | — |
@@ -105,7 +107,7 @@ app.openai.info();
 
 ### Registered handlers
 
-Everything else the plugin does is exposed through the four handlers it registers with the
+Everything else the plugin does is exposed through the five handlers it registers with the
 registry. Each implements its task's contract (`estimate` + `execute`) and is reached via that
 task's facade or the runner — with `provider: "openai"`.
 
@@ -170,12 +172,12 @@ Calls the **Responses API** (`responses.create`) with `store: false` and
 `timeout: config.promptGenTimeoutMs`. It reads the same request contract as fal's prompt-gen, so
 the studio switches provider by name only.
 
-**Models** (`prompt-gen/models.ts`). `model` defaults to `config.models.chat`; an `openai/<id>`
+**Models** (`models.ts`). `model` defaults to `config.models.chat`; an `openai/<id>`
 alias is sent as `<id>`.
 
 | Model | Kind | `params.reasoning: "off"` sends | `temperature` |
 |-------|------|----------------------------------|---------------|
-| `gpt-6-astra`, `gpt-6.1-sol` | GPT-6 reasoning | effort `low` (`none` is a 400 there) | never sent |
+| `gpt-6.3-astra`, `gpt-6-astra`, `gpt-6.1-sol` | GPT-6 reasoning | effort `low` (`none` is a 400 there) | never sent |
 | `gpt-6-sol`, `gpt-6-luna` | GPT-6 reasoning | effort `none` | never sent |
 | any other (gpt-4o family) | chat | no `reasoning` field | forwarded when set |
 
@@ -210,7 +212,7 @@ alias is sent as `<id>`.
   `params.reasoning`, a `responseSchema` that is not an object, `params.images` with `messages`, an
   image that is not `{ path, mimeType, hash }`.
 
-**Answer** (`prompt-gen/answer.ts`):
+**Answer** (`answer.ts`):
 
 | Answer | Result |
 |--------|--------|
@@ -383,16 +385,78 @@ input:
   markup: { $file: fix/F04.markup.png }
 ```
 
+## Watch
+
+`("watch", "openai")` — `watch/handler.ts`, implements `WatchHandler`. `gpt-6.3-astra` watches videos
+with their sound over the Responses API tool `video_read` with `execution: "client"`: the model asks
+for a stretch, the caller's reader gives it. Nothing is uploaded. The contract, the reader and the
+step are in [watch](../watch/README.md).
+
+```ts
+estimate(request: { model: string; maxCostUsd: number }): { usd: number };
+execute(request: WatchRequest, opts: WatchOptions): Promise<Omit<WatchResult, "notWatched">>;
+```
+
+**Model.** `gpt-6.3-astra` only, with or without `openai/`. Anything else is a 400, from `estimate` too.
+
+**Params** (every other param is ignored):
+
+| Param | Type | Default | Sent as |
+|-------|------|---------|---------|
+| `params.reasoning` | `"low" \| "medium" \| "high" \| "xhigh" \| "max"` | `"medium"` | `reasoning.effort` |
+| `params.max_tokens` | integer, 16 or more | `12_000` | `max_output_tokens` of each call |
+
+**Every call** sends `store: false` and the whole conversation: each answer goes back as it came, with
+its encrypted reasoning, then the answers to its calls. The last turn, and the turn after the cost
+limit, send `tool_choice: "none"`.
+
+**What a read is answered with:**
+
+| The model asks for | It gets |
+|---|---|
+| a stretch inside the video | frames with their seconds, and the sound as WAV |
+| an end past the video | the stretch up to the end |
+| a start outside `fromSec` to `durationSec` | words that name the seconds there are |
+| the sound of a file without it | the frames alone, or words when only the sound was asked for |
+| frames, and the reader gave none | words: no frame was returned |
+| a stretch the reader failed on | words: the read failed; `openai:watch:read-failed` is logged |
+| more than one read may hold | words: 16,384 frames, 50 MiB a frame, 20 minutes or 50 MiB of sound as a data URL |
+| more than the conversation may hold | words: 64 MiB of sound, 400 MiB of data URLs |
+| anything after the cost limit | words: answer from what you have seen |
+
+OpenAI takes 512 MiB in one request. The limit here is 400 MiB because the body is one JavaScript
+string, and Node holds no string that long.
+
+**Cost** comes from `usage` at the price table, with cached input and the long-context tier. An answer
+without token counts ends the watch, because the limit could not hold. `usage` has no separate count
+for sound.
+
+**Errors.** A 429, a 5xx and a dropped connection are sent again twice, after 8 and 16 seconds, or after
+`Retry-After` when it is longer. These are never sent again:
+
+| Failure | Thrown |
+|---|---|
+| a timeout, `watchTimeoutMs` | `TerminalProviderError` 408: the call may be billed |
+| a 429 for missing credit or a spend limit | `TerminalProviderError` 402, with the code in the message |
+| a bad request | `TerminalProviderError` 400, before any call |
+| a refusal | `FlaggedProviderError`, after the step has seen the cost |
+| an answer without `usage` or `output` | `TerminalProviderError`: its cost is not known |
+
+**Not verified:** no live call has been made from this package. The shapes are from OpenAI's docs.
+
 ## Events
 
 None. The plugin emits nothing and listens to nothing — all communication is through the
-registry (four `register` calls in `onInit`) and thrown/returned values. Diagnostics go through
+registry (five `register` calls in `onInit`) and thrown/returned values. Diagnostics go through
 `ctx.log` only: `openai:tts:done`, `openai:translate:done`, `openai:prompt-gen:done` on success
 (model + token/character counts, never text), `openai:image:done` (`{ model, endpoint, costUsd, bytes }`)
 and `openai:tts:failed` /
 `openai:translate:failed` / `openai:prompt-gen:failed` / `openai:image:failed` on failure (redacted error class +
 status/kind only), `openai:prompt-gen:unpriced` (model only) once per model without a price, and
 `openai:image:no-usage` (model only) once per model when an image answer carries no `usage`.
+Watch logs `openai:watch:turn` (model, tokens, cost) per model call, `openai:watch:retry`,
+`openai:watch:read-failed` (the video id), `openai:watch:done` (turns, cost, reads) and
+`openai:watch:failed` (redacted error class, plus the turns and the cost paid before it).
 
 ## Usage examples
 
@@ -470,11 +534,11 @@ const app = createApp({
 
 ### Registration
 
-`openai` depends on `registryPlugin` (mandatory-depends). In `onInit` it registers all four
+`openai` depends on `registryPlugin` (mandatory-depends). In `onInit` it registers all five
 handlers via `ctx.require(registryPlugin)`; nothing happens in `onStart`/`onStop` — the SDK
 client is stateless HTTP over fetch, created lazily. After init, `"openai"` appears in
-`app.voiceover.providers()`, `app.translate.providers()`, `app.promptGen.providers()` and
-`app.image.providers()` (registration order decides each task's implicit default provider —
+`app.voiceover.providers()`, `app.translate.providers()`, `app.promptGen.providers()`,
+`app.watch.providers()` and `app.image.providers()` (registration order decides each task's implicit default provider —
 `elevenlabs` registers before `openai` in the framework assembly, so `openai` is the voiceover
 fallback, not the default). The image handler is registered with `{ default: false }`, so it
 sorts last in `app.image.providers()` and never becomes the image default: `openaiPlugin` runs
@@ -509,6 +573,8 @@ reads:
 | HTTP 429 rate limit | `RetryableProviderError` | `status: 429`, `retryAfterMs` | retried; `Retry-After` honored |
 | HTTP 5xx | `RetryableProviderError` | `status` | retried with backoff |
 | image request timeout | `TerminalProviderError` | `status: 408` | terminal `failed`, never retried: the call may be billed |
+| watch request timeout | `TerminalProviderError` | `status: 408` | never retried: the call may be billed |
+| watch 429 for credit or a spend limit | `TerminalProviderError` | `status: 402` | never retried |
 | Other HTTP 4xx | `TerminalProviderError` | `status` | terminal `failed`, never retried |
 | Content policy / refusal | `FlaggedProviderError` | `kind: "content-policy"` | terminal `flagged`, never re-queued |
 | prompt-gen `execute` without an API key | `PromptGenUnavailableError` | `reason: "auth"` | promptGen falls back to the next provider |
@@ -551,7 +617,7 @@ health signal honest.
 
 ```
 openai/
-├── index.ts             # createPlugin: depends [registry], onInit registers 4 handlers
+├── index.ts             # createPlugin: depends [registry], onInit registers 5 handlers
 ├── types.ts             # Config/State/OpenaiClient/request-response shapes (error classes re-exported as types)
 ├── errors.ts            # RetryableProviderError / TerminalProviderError / FlaggedProviderError (runtime values)
 ├── state.ts             # { client: null, prices: null, imagePrices: null, turns: Map } — client and prices lazy
@@ -559,16 +625,20 @@ openai/
 ├── client.ts            # lazy SDK factory, call options, error classification, redaction
 ├── prices.ts            # bundled price tables + chat, tts, cache-aware and image cost math
 ├── images.ts            # local image files as base64 data URLs
+├── models.ts            # Responses model ids, GPT-6 family, effort map, long-context tier
+├── answer.ts            # Responses answer reading, usage, cost, tool-turn memory
 ├── tts/handler.ts       # VoiceoverHandler ("voiceover", "openai")
 ├── translate/handler.ts # TranslateHandler ("translate", "openai"), Chat Completions
 ├── prompt-gen/
 │   ├── handler.ts       # PromptGenHandler ("prompt-gen", "openai"), Responses API
-│   ├── models.ts        # model ids, GPT-6 family, effort map, long-context tier
-│   ├── request.ts       # checks before I/O + the Responses request body
-│   └── answer.ts        # answer reading, usage, cost, tool-turn memory
+│   └── request.ts       # checks before I/O + the Responses request body
 ├── image/
 │   ├── handler.ts       # ImageHandler ("image", "openai", default: false), Images API
 │   ├── models.ts        # gpt-image-2.6 -> gpt-image-2.6-sunburst, the sizes table
 │   └── request.ts       # checks before I/O + the request plan (endpoint, fields, files)
+├── watch/
+│   ├── handler.ts       # WatchHandler ("watch", "openai"), the conversation, retries, spend
+│   ├── request.ts       # checks before I/O + the first message and the body
+│   └── reads.ts         # answers the model's calls through the caller's reader
 └── __tests__/           # unit + integration (mocked SDK boundary, no network)
 ```
