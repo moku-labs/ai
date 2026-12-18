@@ -37,6 +37,21 @@ function holesOf(span: WatchStretch, covered: readonly WatchStretch[]): WatchStr
 }
 
 /**
+ * The part of a read that came: a reader may give less than was asked for.
+ *
+ * @param read - The read.
+ * @param seconds - Seconds of picture or of sound it holds.
+ * @returns The part, never past the end of the read.
+ * @example
+ * ```ts
+ * partOf(read, 0.5); // => { fromSec: read.fromSec, toSec: read.fromSec + 0.5 }
+ * ```
+ */
+function partOf(read: WatchRead, seconds: number): WatchStretch {
+  return { fromSec: read.fromSec, toSec: Math.min(read.toSec, read.fromSec + seconds) };
+}
+
+/**
  * What of the videos was not watched: the picture not played whole at 4 frames
  * a second or more (a crop does not count), and the sound not heard.
  *
@@ -52,8 +67,10 @@ export function gapsOf(videos: readonly WatchVideo[], reads: readonly WatchRead[
   return videos.flatMap(video => {
     const span = { fromSec: video.fromSec ?? 0, toSec: video.durationSec };
     const own = reads.filter(read => read.video === video.id);
-    const played = own.filter(read => read.frames > 0 && !read.cropped && read.fps >= PLAYED_FPS);
-    const heard = own.filter(read => read.audio);
+    const played = own
+      .filter(read => read.frames > 0 && !read.cropped && read.fps >= PLAYED_FPS)
+      .map(read => partOf(read, read.frames / read.fps));
+    const heard = own.filter(read => read.audioSec > 0).map(read => partOf(read, read.audioSec));
 
     const picture = holesOf(span, played);
     const audio = video.hasAudio ? holesOf(span, heard) : [];

@@ -209,7 +209,7 @@ export type WatchStep = (
  *
  * @example
  * ```ts
- * const read: WatchRead = { video: "take", fromSec: 0, toSec: 4.5, frames: 36, fps: 8, cropped: false, audio: true };
+ * const read: WatchRead = { video: "take", fromSec: 0, toSec: 4.5, frames: 36, fps: 8, cropped: false, audioSec: 4.5 };
  * ```
  */
 export type WatchRead = {
@@ -225,8 +225,8 @@ export type WatchRead = {
   fps: number;
   /** The frames show a part of the picture only. */
   cropped: boolean;
-  /** The sound was sent. */
-  audio: boolean;
+  /** Seconds of sound sent, from `fromSec`; 0 without sound. */
+  audioSec: number;
 };
 
 /**

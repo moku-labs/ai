@@ -543,7 +543,19 @@ export async function requestWatch(
         PAYMENT_REQUIRED
       );
     }
-    throw classifyOpenaiError(error);
+
+    // OpenAI's Retry-After counts for a 5xx too; the shared mapping reads it on a 429 only.
+    const failure = classifyOpenaiError(error);
+    const headers: Headers | undefined = error instanceof APIError ? error.headers : undefined;
+    const retryAfterMs = headers && retryAfterMsFromHeaders(headers);
+    if (
+      failure instanceof RetryableProviderError &&
+      failure.status !== undefined &&
+      retryAfterMs !== undefined
+    ) {
+      throw new RetryableProviderError(failure.message, { status: failure.status, retryAfterMs });
+    }
+    throw failure;
   }
 }
 

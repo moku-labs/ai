@@ -17,9 +17,7 @@ const answer: Omit<WatchResult, "notWatched"> = {
   costUsd: 0.1,
   usage: { promptTokens: 1, completionTokens: 1, cachedTokens: 0, cacheWriteTokens: 0 },
   turns: 1,
-  reads: [
-    { video: "take", fromSec: 0, toSec: 4, frames: 16, fps: 4, cropped: false, audio: false }
-  ],
+  reads: [{ video: "take", fromSec: 0, toSec: 4, frames: 16, fps: 4, cropped: false, audioSec: 0 }],
   meta: { model: "fake-1" }
 };
 

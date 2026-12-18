@@ -76,7 +76,7 @@ describe("openai unit: watch handler", () => {
         text: "fine",
         finishReason: "stop",
         turns: 2,
-        reads: [{ video: "take", frames: 1, audio: true }],
+        reads: [{ video: "take", frames: 1, audioSec: 1 }],
         meta: { model: "gpt-6.3-astra" }
       });
     });
@@ -251,6 +251,31 @@ describe("openai unit: watch handler", () => {
       expect(calls).toHaveLength(2);
     });
 
+    it("waits as long as Retry-After says on a 503 too", async () => {
+      vi.useFakeTimers();
+      const headers = new Headers({ "retry-after": "60" });
+      const { handler, read, calls } = setup(
+        new APIError(503, {}, "busy", headers),
+        textResponse("fine")
+      );
+      const running = handler.execute(REQUEST, { read });
+      await vi.advanceTimersByTimeAsync(59_999);
+      expect(calls).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      await running;
+      expect(calls).toHaveLength(2);
+    });
+
+    it("cancels the call on the caller's abort when the step has its own signal", async () => {
+      const caller = new AbortController();
+      const { handler, read, calls } = setup(textResponse("fine"));
+      const { signal } = new AbortController();
+      const step: WatchStep = (_key, work) => work(signal);
+      await handler.execute(REQUEST, { read, step, signal: caller.signal });
+      caller.abort();
+      expect(calls[0]?.options?.signal?.aborted).toBe(true);
+    });
+
     it("gives up after the third send", async () => {
       vi.useFakeTimers();
       const { handler, read, calls } = setup(new APIError(500, {}, "down", new Headers()));
@@ -317,6 +342,12 @@ describe("openai unit: watch handler", () => {
       const { handler, read, calls } = setup(answer as OpenaiResponse);
       await expect(handler.execute(REQUEST, { read })).rejects.toThrow("Its cost is not known.");
       expect(calls).toHaveLength(1);
+    });
+
+    it("names the code of a failed answer without counts", async () => {
+      const failed = { status: "failed", error: { code: "server_error" }, output: [] };
+      const { handler, read } = setup(failed as unknown as OpenaiResponse);
+      await expect(handler.execute(REQUEST, { read })).rejects.toThrow("(server_error)");
     });
 
     it("logs what was spent before a failure, without the answer or the error text", async () => {

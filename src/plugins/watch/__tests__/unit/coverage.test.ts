@@ -20,7 +20,7 @@ const take: WatchVideo = {
  * @returns The read.
  * @example
  * ```ts
- * readOf(0, 10).audio; // => true
+ * readOf(0, 10).audioSec; // => 10
  * ```
  */
 function readOf(fromSec: number, toSec: number, overrides: Partial<WatchRead> = {}): WatchRead {
@@ -32,7 +32,7 @@ function readOf(fromSec: number, toSec: number, overrides: Partial<WatchRead> = 
     frames,
     fps: 4,
     cropped: false,
-    audio: true,
+    audioSec: toSec - fromSec,
     ...overrides
   };
 }
@@ -70,7 +70,17 @@ describe("watch unit: gapsOf", () => {
 
   it("starts at fromSec, and asks no sound of a file without it", () => {
     const silent = { ...take, fromSec: 2, hasAudio: false };
-    expect(gapsOf([silent], [readOf(2, 10, { audio: false })])).toEqual([]);
+    expect(gapsOf([silent], [readOf(2, 10, { audioSec: 0 })])).toEqual([]);
+  });
+
+  it("ends the picture and the sound where the reader stopped", () => {
+    expect(gapsOf([take], [readOf(0, 10, { frames: 24, audioSec: 2 })])).toEqual([
+      {
+        video: "take",
+        picture: [{ fromSec: 6, toSec: 10 }],
+        audio: [{ fromSec: 2, toSec: 10 }]
+      }
+    ]);
   });
 
   it("does not count a read of another video", () => {

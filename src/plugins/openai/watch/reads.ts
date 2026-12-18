@@ -35,6 +35,9 @@ const MAX_MEDIA_CHARS = 400 * MIB;
 /** Shortest sound OpenAI takes, seconds. */
 const MIN_AUDIO_SEC = 0.0125;
 
+/** Longest sound OpenAI takes in one piece, seconds. */
+const MAX_AUDIO_SEC = 20 * 60;
+
 /** Rounding slack when seconds are compared. */
 const SLACK_SEC = 1e-6;
 
@@ -181,7 +184,7 @@ function stretchOf(video: WatchVideo, call: ReadCall): WatchReadRequest | string
  * @param ask - The stretch.
  * @param given - What the reader gave.
  * @returns The frames as they are sent.
- * @throws {RangeError} When the reader gave no usable rate.
+ * @throws {RangeError} When the reader gave no usable rate, or an empty frame.
  */
 function framesOf(
   ask: WatchReadRequest,
@@ -189,6 +192,9 @@ function framesOf(
 ): NonNullable<OpenaiVideoMedia["frames"]> {
   const hasRate = Number.isFinite(given.fps) && given.fps > 0;
   if (!hasRate) throw new RangeError("[ai] The reader gave frames without a rate.");
+  if (given.images.some(image => image.length === 0)) {
+    throw new RangeError("[ai] The reader gave an empty frame.");
+  }
   return given.images
     .map((image, index) => ({ image, second: ask.fromSec + index / given.fps }))
     .filter(({ second }) => second < ask.toSec - SLACK_SEC)
@@ -199,20 +205,34 @@ function framesOf(
 }
 
 /**
+ * The sound of a read, when it is long enough for OpenAI.
+ *
+ * @param given - What the reader gave.
+ * @returns The WAV file, or undefined.
+ */
+function soundOf(given: WatchMedia): Uint8Array | undefined {
+  const { audio } = given;
+  return audio !== undefined && wavSeconds(audio) >= MIN_AUDIO_SEC ? audio : undefined;
+}
+
+/**
  * Why a read cannot be sent, by OpenAI's limits.
  *
  * @param session - What the conversation holds.
  * @param media - The read.
  * @param given - What the reader gave.
+ * @param audioSec - Seconds of sound that are sent.
  * @returns The words for the model, or undefined when it fits.
  */
 function limitHit(
   session: ReadSession,
   media: OpenaiVideoMedia,
-  given: WatchMedia
+  given: WatchMedia,
+  audioSec: number
 ): string | undefined {
   const images = given.frames?.images ?? [];
   const isTooLarge =
+    audioSec > MAX_AUDIO_SEC ||
     images.length > MAX_FRAMES ||
     images.some(image => image.length > MAX_FILE) ||
     (media.audio?.audio_url.length ?? 0) > MAX_FILE;
@@ -269,8 +289,8 @@ async function readStretch(
 
   // Only what was asked for is sent; a sound too short for OpenAI is none.
   const frames = ask.frames && given.frames ? framesOf(ask, given.frames) : [];
-  const sound =
-    ask.audio && given.audio && wavSeconds(given.audio) >= MIN_AUDIO_SEC ? given.audio : undefined;
+  const sound = ask.audio ? soundOf(given) : undefined;
+  const audioSec = sound === undefined ? 0 : wavSeconds(sound);
   if (ask.frames !== undefined && frames.length === 0) return NO_FRAMES;
   if (ask.frames === undefined && sound === undefined) return NO_AUDIO;
 
@@ -280,7 +300,7 @@ async function readStretch(
       audio: { start_seconds: ask.fromSec, audio_url: dataUrl("audio/wav", sound) }
     })
   };
-  const hit = limitHit(session, media, given);
+  const hit = limitHit(session, media, given, audioSec);
   if (hit !== undefined) return hit;
 
   // Sent: it stays in the conversation and counts as read.
@@ -293,7 +313,7 @@ async function readStretch(
     frames: frames.length,
     fps: frames.length > 0 ? (given.frames?.fps ?? 0) : 0,
     cropped: ask.frames?.crop !== undefined,
-    audio: sound !== undefined
+    audioSec
   });
   return media;
 }

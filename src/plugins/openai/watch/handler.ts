@@ -39,6 +39,24 @@ type KeptAnswer = Pick<OpenaiResponse, "status" | "incomplete_details" | "error"
 type Spend = { turns: number; costUsd: number; usage: WatchUsage };
 
 /**
+ * One signal for a model call: either the step or the caller cancels it.
+ *
+ * @param own - The step's signal, if any.
+ * @param caller - The caller's signal, if any.
+ * @returns A signal that aborts with the first of them, or undefined without both.
+ * @example
+ * ```ts
+ * bothSignals(undefined, signal); // => signal
+ * ```
+ */
+function bothSignals(
+  own: AbortSignal | undefined,
+  caller: AbortSignal | undefined
+): AbortSignal | undefined {
+  return own && caller ? AbortSignal.any([own, caller]) : (own ?? caller);
+}
+
+/**
  * Waits before a retry; an abort ends the wait with its reason.
  *
  * @param ms - How long.
@@ -106,8 +124,9 @@ async function askModel(
   // Without the counts the limit cannot hold, and a guess would hide real spend.
   const isCounted = Number.isFinite(usage?.input_tokens) && Number.isFinite(usage?.output_tokens);
   if (usage === undefined || !isCounted || !Array.isArray(output)) {
+    const code = error?.code ?? "no code";
     throw new TerminalProviderError(
-      "[ai] OpenAI returned an unreadable answer.\n  Its cost is not known."
+      `[ai] OpenAI returned an unreadable answer (${code}).\n  Its cost is not known.`
     );
   }
 
@@ -173,7 +192,7 @@ async function converse(
     const isLast = spend.turns + 1 >= plan.maxTurns || !session.isOpen;
     const body = buildWatchBody(plan, [...input], isLast);
     const turn = await step(`model:${spend.turns + 1}`, stepSignal =>
-      askModel(ctx, body, stepSignal ?? signal)
+      askModel(ctx, body, bothSignals(stepSignal, signal))
     );
     addTurn(spend, turn);
 

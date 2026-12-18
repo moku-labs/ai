@@ -81,7 +81,7 @@ for the answer. `estimate` returns the limit itself.
 
 `step(key, work)` runs one model call. Keys are `model:1`, `model:2` and so on. Without `step` the call
 just runs. A journal returns a saved turn instead of calling `work`: the turn is plain JSON, its cost
-counts, and the reads are cut again. A refused answer reaches `step` with its cost before the refusal
+counts, and the reads are cut again. Without its own signal to `work`, the call takes the caller's; with both, either cancels it. A refused answer reaches `step` with its cost before the refusal
 is thrown.
 
 ### Result
@@ -91,11 +91,12 @@ is thrown.
 | `text` | The answer. |
 | `finishReason` | `"stop"`, `"length"` for an answer cut by the output limit, or `"other"`. |
 | `costUsd`, `usage`, `turns` | Sums over all model calls, replayed ones included. |
-| `reads` | What the model got: `video`, `fromSec`, `toSec`, `frames`, `fps`, `cropped`, `audio`. |
+| `reads` | What the model got: `video`, `fromSec`, `toSec`, `frames`, `fps`, `cropped`, `audioSec`. |
 | `notWatched` | Per video: the stretches of picture and of sound it did not get. `[]` when all was watched. |
 
 A picture counts as watched when it was read whole, not cropped, at 4 frames a second or more. Holes
-of 0.25 s and less are let go. `notWatched` is counted from `reads`, never taken from the answer.
+of 0.25 s and less are let go. When the reader gives less than was asked for, the rest counts as not
+watched. `notWatched` is counted from `reads`, never taken from the answer.
 
 ## Build files
 

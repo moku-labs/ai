@@ -63,7 +63,7 @@ describe("openai unit: watch request", () => {
     ["half a pixel of height", { videos: [{ ...TAKE, height: 1.5 }] }, "size or frame rate"],
     ["no frame rate", { videos: [{ ...TAKE, fps: 0 }] }, "size or frame rate"],
     ["an unknown effort", { params: { reasoning: "off" } }, "params.reasoning"],
-    ["no output tokens", { params: { max_tokens: 0 } }, "params.max_tokens"],
+    ["fewer output tokens than OpenAI takes", { params: { max_tokens: 15 } }, "params.max_tokens"],
     ["no turns", { maxTurns: 0 }, "maxTurns"]
   ])("refuses %s with a terminal 400", (_name, overrides, words) => {
     const error = refusalOf(overrides);

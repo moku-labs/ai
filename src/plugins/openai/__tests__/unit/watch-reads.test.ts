@@ -139,7 +139,7 @@ describe("openai unit: watch reads", () => {
       }
     });
     expect(session.reads).toEqual([
-      { video: "take", fromSec: 1, toSec: 3, frames: 4, fps: 2, cropped: true, audio: true }
+      { video: "take", fromSec: 1, toSec: 3, frames: 4, fps: 2, cropped: true, audioSec: 2 }
     ]);
   });
 
@@ -178,8 +178,8 @@ describe("openai unit: watch reads", () => {
     expect(await outputOf(session, { modalities: ["audio"] })).not.toHaveProperty("frames");
     expect(await outputOf(session, { modalities: ["frames"] })).not.toHaveProperty("audio");
     expect(session.reads).toMatchObject([
-      { frames: 0, fps: 0, audio: true },
-      { frames: 4, audio: false }
+      { frames: 0, fps: 0, audioSec: 2 },
+      { frames: 4, audioSec: 0 }
     ]);
   });
 
@@ -210,6 +210,11 @@ describe("openai unit: watch reads", () => {
 
   it.each([0, Number.NaN])("takes frames at a rate of %d as a failed read", async fps => {
     const { session } = sessionOf({ frames: { fps, images: [new Uint8Array([1])] } });
+    expect(await outputOf(session)).toContain("This read failed.");
+  });
+
+  it("takes an empty frame as a failed read: OpenAI refuses an empty data URL", async () => {
+    const { session } = sessionOf({ frames: { fps: 2, images: [new Uint8Array(0)] } });
     expect(await outputOf(session)).toContain("This read failed.");
   });
 
@@ -246,6 +251,7 @@ describe("openai unit: watch reads", () => {
       { frames: { fps: 1e6, images: Array.from({ length: 16_385 }, () => new Uint8Array(1)) } }
     ],
     ["a frame over 50 MiB", { frames: { fps: 2, images: [new Uint8Array(50 * MIB + 1)] } }],
+    ["a sound over 20 minutes", { ...media, audio: wavOf(1200.1) }],
     ["a sound over 50 MiB as a data URL", { ...media, audio: wavOf((38 * MIB) / 32_000) }]
   ])("refuses %s in words", async (_name, given) => {
     const { session } = sessionOf(given);

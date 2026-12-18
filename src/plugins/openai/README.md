@@ -404,7 +404,7 @@ execute(request: WatchRequest, opts: WatchOptions): Promise<Omit<WatchResult, "n
 | Param | Type | Default | Sent as |
 |-------|------|---------|---------|
 | `params.reasoning` | `"low" \| "medium" \| "high" \| "xhigh" \| "max"` | `"medium"` | `reasoning.effort` |
-| `params.max_tokens` | positive integer | `12_000` | `max_output_tokens` of each call |
+| `params.max_tokens` | integer, 16 or more | `12_000` | `max_output_tokens` of each call |
 
 **Every call** sends `store: false` and the whole conversation: each answer goes back as it came, with
 its encrypted reasoning, then the answers to its calls. The last turn, and the turn after the cost
@@ -420,7 +420,7 @@ limit, send `tool_choice: "none"`.
 | the sound of a file without it | the frames alone, or words when only the sound was asked for |
 | frames, and the reader gave none | words: no frame was returned |
 | a stretch the reader failed on | words: the read failed; `openai:watch:read-failed` is logged |
-| more than one read may hold | words: 16,384 frames, 50 MiB a frame, 50 MiB of sound as a data URL |
+| more than one read may hold | words: 16,384 frames, 50 MiB a frame, 20 minutes or 50 MiB of sound as a data URL |
 | more than the conversation may hold | words: 64 MiB of sound, 400 MiB of data URLs |
 | anything after the cost limit | words: answer from what you have seen |
 

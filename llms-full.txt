@@ -1337,7 +1337,7 @@ Watch ("watch","openai"), contract in 4.15.1:
   12_000) per call. Other params are ignored.
 - Said to the model in words instead of failing: a start outside the video, no frame or
   no sound returned, a failed read, a read over OpenAI's limits (16,384 frames, 50 MiB a
-  frame, 50 MiB of sound as a data URL), a full conversation (64 MiB of sound, 400 MiB of
+  frame, 20 minutes or 50 MiB of sound), a full conversation (64 MiB of sound, 400 MiB of
   data URLs), the budget used.
 - 429, 5xx and network errors are sent again twice, after 8 s and 16 s or a longer
   Retry-After. Terminal: timeout 408 (may be billed), credit or spend limit 402 (code in
@@ -1860,7 +1860,7 @@ export type WatchRead = {
   frames: number;
   fps: number;
   cropped: boolean;
-  audio: boolean;
+  audioSec: number;
 };
 
 export type WatchStretch = { fromSec: number; toSec: number };
@@ -3074,7 +3074,7 @@ Pinned message catalog (verbatim, interpolations in <>):
 - [ai] openai watch <problem>.\n  <what to do>   (400, before any call)
 - [ai] OpenAI watch request timed out.\n  The call may be billed; it is not retried.
 - [ai] OpenAI has insufficient quota (<code>).\n  Add credit or raise the limit; it is not retried.
-- [ai] OpenAI returned an unreadable answer.\n  Its cost is not known.
+- [ai] OpenAI returned an unreadable answer (<code or "no code">).\n  Its cost is not known.
 - [ai] No music provider named "<name>" is registered.\n  Available: <list or "none">.
 - [ai] No upscale provider named "<name>" is registered.\n  Available: <list or "none">.
   (same shape for sfx / sprite)

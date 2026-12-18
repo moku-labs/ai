@@ -27,6 +27,9 @@ const DEFAULT_EFFORT: OpenaiWatchEffort = "medium";
 /** Output tokens of one call when `params.max_tokens` is absent, reasoning included. */
 const DEFAULT_MAX_TOKENS = 12_000;
 
+/** The smallest output cap OpenAI takes. */
+const MIN_MAX_TOKENS = 16;
+
 /** Model calls of one watch when `maxTurns` is absent. */
 const DEFAULT_MAX_TURNS = 30;
 
@@ -176,7 +179,11 @@ export function planWatch(request: WatchRequest, read: WatchReader | undefined):
   const effort = EFFORTS.find(level => level === reasoning);
   if (effort === undefined)
     throw refusal("has a bad params.reasoning", `Use ${EFFORTS.join(", ")}.`);
-  if (!isCount(maxTokens)) throw refusal("has a bad params.max_tokens", "Use a whole number.");
+  if (!isCount(maxTokens) || maxTokens < MIN_MAX_TOKENS)
+    throw refusal(
+      "has a bad params.max_tokens",
+      `Use a whole number of ${MIN_MAX_TOKENS} or more.`
+    );
   if (!isCount(maxTurns)) throw refusal("has a bad maxTurns", "Use a whole number of 1 or more.");
   return { model, effort, maxTokens, maxTurns };
 }
