@@ -1,14 +1,15 @@
 /**
- * @file openai prompt-gen answer — reading a Responses answer (text, tool
- * calls, reasoning items, finish reason, refusal and failure), the typed
- * usage and the cache-aware cost it reports, and the memory of tool turns
- * whose reasoning goes back with the next request.
+ * @file openai Responses answer, shared by prompt-gen and watch — reading a
+ * Responses answer (text, tool calls, reasoning items, finish reason, refusal
+ * and failure), the typed usage and the cache-aware cost it reports, and the
+ * memory of tool turns whose reasoning goes back with the next request.
  */
-import type { PromptGenResult, PromptGenUsage, ToolCall } from "../../promptGen/contract";
-import { ToolArgumentsError } from "../../promptGen/contract";
-import { FlaggedProviderError, TerminalProviderError } from "../errors";
-import type { TokenSplit } from "../prices";
-import { cacheAwareCostUsd } from "../prices";
+import type { PromptGenResult, PromptGenUsage, ToolCall } from "../promptGen/contract";
+import { ToolArgumentsError } from "../promptGen/contract";
+import { FlaggedProviderError, TerminalProviderError } from "./errors";
+import { priceTierOf } from "./models";
+import type { TokenSplit } from "./prices";
+import { cacheAwareCostUsd } from "./prices";
 import type {
   ModelPrice,
   OpenaiFunctionCall,
@@ -17,8 +18,7 @@ import type {
   OpenaiReasoningItem,
   OpenaiResponse,
   OpenaiResponseUsage
-} from "../types";
-import { priceTierOf } from "./models";
+} from "./types";
 
 /**
  * Tool turns whose reasoning items are remembered; the oldest is dropped first.

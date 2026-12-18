@@ -1,7 +1,7 @@
 /**
  * Complex tier — OpenAI provider via the official SDK: voiceover (tts) +
- * translate (Chat Completions) + prompt-gen (Responses API) + image (Images
- * API) submodules. Registers all four in onInit; image with `default: false`,
+ * translate (Chat Completions) + prompt-gen and watch (Responses API) + image
+ * (Images API) submodules. Registers all five in onInit; image with `default: false`,
  * so openai is never the image default.
  *
  * @see README.md
@@ -15,6 +15,7 @@ import { createOpenaiState } from "./state";
 import { createTranslateHandler } from "./translate/handler";
 import { createTtsHandler } from "./tts/handler";
 import type { Config } from "./types";
+import { createWatchHandler } from "./watch/handler";
 
 const defaultConfig: Config = {
   apiKeyEnv: "OPENAI_API_KEY",
@@ -22,12 +23,13 @@ const defaultConfig: Config = {
   timeoutMs: 60_000,
   promptGenTimeoutMs: 900_000,
   imageTimeoutMs: 300_000,
+  watchTimeoutMs: 600_000,
   imagePriceOverrides: {},
   priceOverrides: {}
 };
 
 /**
- * openai — Complex tier provider plugin. Depends on registry (onInit registration ×4).
+ * openai — Complex tier provider plugin. Depends on registry (onInit registration ×5).
  * Complex tier. Emits no events.
  *
  * @see README.md
@@ -38,7 +40,7 @@ export const openaiPlugin = createPlugin("openai", {
   createState: createOpenaiState,
   api: createOpenaiApi,
   /**
-   * Registers the OpenAI voiceover/translate/prompt-gen/image handlers with the registry;
+   * Registers the OpenAI voiceover/translate/prompt-gen/image/watch handlers with the registry;
    * image with `default: false`, so a build item with no provider never lands on the paid API.
    *
    * @param ctx - Plugin context (registry access via ctx.require).
@@ -49,5 +51,6 @@ export const openaiPlugin = createPlugin("openai", {
     registry.register("translate", "openai", createTranslateHandler(ctx));
     registry.register("prompt-gen", "openai", createPromptGenHandler(ctx));
     registry.register("image", "openai", createImageHandler(ctx), { default: false });
+    registry.register("watch", "openai", createWatchHandler(ctx));
   }
 });

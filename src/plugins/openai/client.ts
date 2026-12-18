@@ -31,7 +31,8 @@ import type {
   OpenaiResponsesRequestBody,
   OpenaiSpeechRequestBody,
   OpenaiSpeechResult,
-  OpenaiUploadable
+  OpenaiUploadable,
+  OpenaiWatchRequestBody
 } from "./types";
 
 /**
@@ -53,8 +54,21 @@ const BUN_NO_IDLE_TIMEOUT: { timeout: false } = { timeout: false };
 /** Lowest HTTP status that counts as a server error. */
 const MIN_SERVER_ERROR = 500;
 
-/** HTTP status of a request timeout, the status of an image call that timed out. */
+/** HTTP status of a request timeout, the status of an image or watch call that timed out. */
 const REQUEST_TIMEOUT = 408;
+
+/** HTTP status of a missing payment, the status of a watch call refused for credit or a spend limit. */
+const PAYMENT_REQUIRED = 402;
+
+/** Codes of a 429 that stays: no credit, or a spend or usage limit. Sent again it fails again. */
+const BILLING_CODES: ReadonlySet<string> = new Set([
+  "insufficient_quota",
+  "credit_balance_exhausted",
+  "organization_spend_limit_exceeded",
+  "project_spend_limit_exceeded",
+  "api_key_spend_limit_exceeded",
+  "organization_usage_limit_exceeded"
+]);
 
 /** Milliseconds per second, for a Retry-After in seconds. */
 const MS_PER_SECOND = 1000;
@@ -148,16 +162,18 @@ export function createOpenaiClient(options: {
       /**
        * Generates a model response via the real SDK client (Responses API),
        * forwarding our own request/options types so overload resolution on
-       * the real client picks the non-streaming signature.
+       * the real client picks the non-streaming signature. A watch body is
+       * sent as it is: the SDK's types have no `video_read` yet.
        *
        * @param params - The Responses request body.
        * @param callOptions - Per-request options (abort signal, timeout).
        * @returns The answer.
        */
       create: (
-        params: OpenaiResponsesRequestBody,
+        params: OpenaiResponsesRequestBody | OpenaiWatchRequestBody,
         callOptions?: OpenaiCallOptions
-      ): Promise<OpenaiResponse> => raw.responses.create(params, callOptions)
+      ): Promise<OpenaiResponse> =>
+        raw.responses.create(params as OpenaiResponsesRequestBody, callOptions)
     },
     images: {
       /**
@@ -470,6 +486,63 @@ export async function requestResponse(
   } catch (error) {
     // Caller-initiated abort propagates unchanged (clean-pause contract).
     if (signal?.aborted) throw error;
+    throw classifyOpenaiError(error);
+  }
+}
+
+/**
+ * The billing code of a refused call, read from the error's `code` and `type`.
+ *
+ * @param error - The caught error.
+ * @returns The code, or undefined for any other error.
+ */
+function billingCodeOf(error: unknown): string | undefined {
+  if (!(error instanceof RateLimitError)) return undefined;
+  return (
+    [error.code, error.type].find(code => typeof code === "string" && BILLING_CODES.has(code)) ??
+    undefined
+  );
+}
+
+/**
+ * Resolves the SDK client and sends one model call of a watch with
+ * `config.watchTimeoutMs`. Terminal, never sent again: a timeout (408, the
+ * call may be billed) and a missing credit or a spend limit (402; OpenAI
+ * answers it with a 429). Any other SDK error is mapped onto this plugin's
+ * provider error taxonomy.
+ *
+ * @param ctx - The openai plugin context.
+ * @param params - The request body.
+ * @param signal - The caller-supplied abort signal, if any.
+ * @returns The answer.
+ * @throws {Error} When the API key is unset, or the request fails.
+ */
+export async function requestWatch(
+  ctx: OpenaiContext,
+  params: OpenaiWatchRequestBody,
+  signal: AbortSignal | undefined
+): Promise<OpenaiResponse> {
+  const client = getOpenaiClient(ctx);
+  const options = { ...toOpenaiCallOptions(signal), timeout: ctx.config.watchTimeoutMs };
+  try {
+    return await client.responses.create(params, options);
+  } catch (error) {
+    // Caller-initiated abort propagates unchanged (clean-pause contract).
+    if (signal?.aborted) throw error;
+
+    if (error instanceof APIConnectionTimeoutError) {
+      throw new TerminalProviderError(
+        "[ai] OpenAI watch request timed out.\n  The call may be billed; it is not retried.",
+        REQUEST_TIMEOUT
+      );
+    }
+    const billingCode = billingCodeOf(error);
+    if (billingCode !== undefined) {
+      throw new TerminalProviderError(
+        `[ai] OpenAI has insufficient quota (${billingCode}).\n  Add credit or raise the limit; it is not retried.`,
+        PAYMENT_REQUIRED
+      );
+    }
     throw classifyOpenaiError(error);
   }
 }

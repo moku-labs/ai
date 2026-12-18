@@ -63,6 +63,13 @@ export const bundledPrices: PriceTable = {
   "tts-1-hd": { ttsPerMChars: 30 },
   "gpt-4o-mini": { inputPerM: 0.15, cachedInputPerM: 0.075, outputPerM: 0.6 },
   "gpt-4o": { inputPerM: 2.5, cachedInputPerM: 1.25, outputPerM: 10 },
+  "gpt-6.3-astra": {
+    inputPerM: 8,
+    cachedInputPerM: 0.4,
+    cacheWritePerM: 10,
+    cacheWrite12hPerM: 20,
+    outputPerM: 40
+  },
   "gpt-6-astra": {
     inputPerM: 10,
     cachedInputPerM: 1,

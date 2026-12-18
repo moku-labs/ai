@@ -1,10 +1,11 @@
 /**
- * @file openai prompt-gen models — the model id a request runs on (aliases
- * `openai/<id>`), which models are GPT-6 reasoning models, the reasoning
- * effort a level maps to on each, and the long-context price tier.
+ * @file openai Responses models, shared by prompt-gen and watch — the model id
+ * a request runs on (aliases `openai/<id>`), which models are GPT-6 reasoning
+ * models, the reasoning effort a level maps to on each, and the long-context
+ * price tier.
  */
-import type { PriceTier } from "../prices";
-import type { OpenaiReasoningEffort } from "../types";
+import type { PriceTier } from "./prices";
+import type { OpenaiReasoningEffort } from "./types";
 
 /**
  * How hard the model thinks, as the studio sends it in `params.reasoning`.
@@ -31,6 +32,7 @@ const ALIAS_PREFIX = "openai/";
 
 /** GPT-6 family: reasoning models with explicit cache marks; never a `temperature`. */
 const GPT6_MODELS: ReadonlySet<string> = new Set([
+  "gpt-6.3-astra",
   "gpt-6-astra",
   "gpt-6.1-sol",
   "gpt-6-sol",
@@ -67,7 +69,7 @@ export function resolveModelId(model: string | undefined, defaultModel: string):
  * Whether a model is a GPT-6 reasoning model.
  *
  * @param model - The OpenAI model id.
- * @returns True for Astra, 6.1 Sol, Sol and Luna.
+ * @returns True for both Astras, 6.1 Sol, Sol and Luna.
  * @example
  * ```ts
  * isGpt6Model("gpt-4o"); // => false
