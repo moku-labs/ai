@@ -21,6 +21,7 @@ import type {
   OpenaiResponseUsage,
   OpenaiSpeechRequestBody,
   OpenaiSpeechResult,
+  OpenaiWatchRequestBody,
   RegistryApi,
   State
 } from "../../types";
@@ -32,6 +33,7 @@ export const FIXTURE_CONFIG: Config = {
   timeoutMs: 60_000,
   promptGenTimeoutMs: 900_000,
   imageTimeoutMs: 300_000,
+  watchTimeoutMs: 600_000,
   imagePriceOverrides: {},
   priceOverrides: {}
 };
@@ -159,7 +161,7 @@ export type SpeechCreateCall = { params: OpenaiSpeechRequestBody; signal: AbortS
 export type ChatCreateCall = { params: OpenaiChatRequestBody; signal: AbortSignal | undefined };
 /** One recorded `responses.create` call: the body and the per-request options. */
 export type ResponsesCreateCall = {
-  params: OpenaiResponsesRequestBody;
+  params: OpenaiResponsesRequestBody | OpenaiWatchRequestBody;
   options: OpenaiCallOptions | undefined;
 };
 

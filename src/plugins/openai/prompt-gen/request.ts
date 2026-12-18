@@ -13,6 +13,8 @@ import type {
 } from "../../promptGen/contract";
 import { objectInputSchema } from "../../promptGen/contract";
 import { TerminalProviderError } from "../errors";
+import type { ReasoningLevel } from "../models";
+import { effortOf, isGpt6Model, resolveModelId } from "../models";
 import { estimateTokenCount } from "../prices";
 import type {
   OpenaiCacheBreakpoint,
@@ -27,8 +29,6 @@ import type {
   OpenaiTextFormat,
   OpenaiToolChoice
 } from "../types";
-import type { ReasoningLevel } from "./models";
-import { effortOf, isGpt6Model, resolveModelId } from "./models";
 
 /**
  * `max_output_tokens` when `params.max_tokens` is not a positive integer.

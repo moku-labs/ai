@@ -1,14 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { ToolArgumentsError } from "../../../promptGen/contract";
-import { FlaggedProviderError, TerminalProviderError } from "../../errors";
-import { bundledPrices } from "../../prices";
 import {
   MAX_REMEMBERED_TURNS,
   readAnswer,
   rememberTurn,
   usageCostUsd,
   usageOf
-} from "../../prompt-gen/answer";
+} from "../../answer";
+import { FlaggedProviderError, TerminalProviderError } from "../../errors";
+import { bundledPrices } from "../../prices";
 import type { OpenaiReasoningItem, OpenaiResponse } from "../../types";
 
 /** USD per token of a per-million price. */

@@ -74,7 +74,12 @@ describe("bundled price table", () => {
       "gemini-omni-1.2-flash-ref@360p": 0.0273,
       "gemini-omni-1.2-flash-ref@720p": 0.0819,
       "gemini-omni-1.2-flash-ref@1080p": 0.1229,
-      "gemini-omni-1.2-flash-ref@4k": 0.2457
+      "gemini-omni-1.2-flash-ref@4k": 0.2457,
+      "muse-video-2": 0.08,
+      "muse-video-2#videoRefUsdPerSec": 0.08,
+      "muse-video-2#promoUsd": 0.04,
+      "muse-video-2#promoVideoRefUsdPerSec": 0.04,
+      "muse-video-2#promoEndsMs": Date.parse("2027-01-01T00:00:00-08:00")
     });
   });
 

@@ -112,7 +112,9 @@ describe("fal integration", () => {
         "vidu-q3-ref",
         "gemini-omni-1.1-flash",
         "gemini-omni-1.1-flash-ref",
-        "gemini-omni-1.2-flash-ref"
+        "gemini-omni-1.2-flash-ref",
+        "muse-video-2",
+        "muse-video-2-continue"
       ]
     });
 

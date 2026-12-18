@@ -18,7 +18,7 @@ import { sfxPrices } from "./sfx/prices";
 import { spritePrices } from "./sprite/prices";
 import type { FalContext, FalTask } from "./types";
 import { upscalePrices } from "./upscale/prices";
-import { videoPrices } from "./video/prices";
+import { dropOverriddenPromos, videoPrices } from "./video/prices";
 
 /** Status of a request refused before any charge. */
 const BAD_REQUEST = 400;
@@ -43,7 +43,8 @@ export function prefixKeys(
 }
 
 /**
- * Merges every task's bundled table with config overrides (overrides win).
+ * Merges every task's bundled table with config overrides. An override wins,
+ * also over the bundled discount of the price it replaces.
  *
  * @param overrides - `config.priceOverrides`.
  * @returns The effective price table of all seven tasks and the `call` endpoints.
@@ -55,7 +56,7 @@ export function prefixKeys(
  * ```
  */
 export function mergePrices(overrides: Record<string, number>): Record<string, number> {
-  return {
+  const merged = {
     ...videoPrices,
     ...prefixKeys("image", imagePrices),
     ...prefixKeys("music", musicPrices),
@@ -66,6 +67,7 @@ export function mergePrices(overrides: Record<string, number>): Record<string, n
     ...llmPriceRows(),
     ...overrides
   };
+  return dropOverriddenPromos(merged, overrides);
 }
 
 /**
