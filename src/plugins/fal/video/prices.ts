@@ -10,7 +10,9 @@ import type { EstimateInput, EstimateRequest, VideoFile } from "../../video/cont
 import { resolvePrices } from "../prices";
 import type { FalContext } from "../types";
 import { imageSize } from "./image-size";
+import type { ResolvedFalModel } from "./models";
 import { modelAudio, modelResolution, requestSeconds, resolveFalModel } from "./models";
+import { videoFileSeconds } from "./mp4-duration";
 
 /**
  * Bundled USD-per-second prices from the fal model pages. Keys are
@@ -18,7 +20,10 @@ import { modelAudio, modelResolution, requestSeconds, resolveFalModel } from "./
  * reference tokens also has `<alias>#refTokensIncluded` (tokens free per
  * request) and `<alias>#refTokenUsdPer1k`. A model billed per reference image
  * has `<alias>#refImagesIncluded` (images free per request) and
- * `<alias>#refImageUsd`. Override via `config.priceOverrides`.
+ * `<alias>#refImageUsd`. A model billed for the seconds of its input videos has
+ * `<alias>#videoRefUsdPerSec`. A dated discount is `<key>#promoUsd` (and
+ * `<alias>#promoVideoRefUsdPerSec`) until `<key>#promoEndsMs`, epoch
+ * milliseconds. Override via `config.priceOverrides`.
  *
  * @example
  * ```ts
@@ -92,8 +97,24 @@ export const videoPrices: Readonly<Record<string, number>> = {
   "gemini-omni-1.2-flash-ref@360p": 0.0273,
   "gemini-omni-1.2-flash-ref@720p": 0.0819,
   "gemini-omni-1.2-flash-ref@1080p": 0.1229,
-  "gemini-omni-1.2-flash-ref@4k": 0.2457
+  "gemini-omni-1.2-flash-ref@4k": 0.2457,
+  // fal pages (2026-12-18): $0.08 per output second and per input video second, every size and endpoint;
+  // half of both "until midnight Pacific on January 1, 2027". Read as the start of that day, the earlier one.
+  "muse-video-2": 0.08,
+  "muse-video-2#videoRefUsdPerSec": 0.08,
+  "muse-video-2#promoUsd": 0.04,
+  "muse-video-2#promoVideoRefUsdPerSec": 0.04,
+  "muse-video-2#promoEndsMs": Date.UTC(2027, 0, 1, 8)
 };
+
+/** Key suffix of the list price per input video second. */
+const VIDEO_REF_SUFFIX = "#videoRefUsdPerSec";
+
+/** Key suffix of the discounted price per input video second. */
+const PROMO_VIDEO_REF_SUFFIX = "#promoVideoRefUsdPerSec";
+
+/** Extensions of a `$file` that is no video, so it has no billed seconds. */
+const NOT_VIDEO_FILE = /\.(?:png|jpe?g|webp|gif|mp3|wav|m4a|ogg)$/i;
 
 /** Cost precision: results are rounded to micro-dollars so 5 x 0.06 is 0.3, not 0.30000000000000004. */
 const MICRO_DOLLARS = 1_000_000;
@@ -141,7 +162,67 @@ function priceKeys(alias: string, resolution: string | undefined, audio: boolean
 }
 
 /**
- * Finds the USD-per-second price for a model variant.
+ * The key of the discount that belongs to a list price key.
+ *
+ * @param key - A list price key.
+ * @returns The discount's key, in the table or not.
+ * @example
+ * ```ts
+ * promoKeyOf("muse-video-2"); // => "muse-video-2#promoUsd"
+ * promoKeyOf("muse-video-2#videoRefUsdPerSec"); // => "muse-video-2#promoVideoRefUsdPerSec"
+ * ```
+ */
+function promoKeyOf(key: string): string {
+  if (!key.endsWith(VIDEO_REF_SUFFIX)) return `${key}#promoUsd`;
+  return key.slice(0, -VIDEO_REF_SUFFIX.length) + PROMO_VIDEO_REF_SUFFIX;
+}
+
+/**
+ * Drops the bundled discount of every list price the config overrides, so an
+ * override wins on both sides of the discount's end date.
+ *
+ * @param prices - The merged price table.
+ * @param overrides - `config.priceOverrides`.
+ * @returns The table without those discounts.
+ * @example
+ * ```ts
+ * dropOverriddenPromos({ a: 1, "a#promoUsd": 0.5 }, { a: 1 }); // => { a: 1 }
+ * ```
+ */
+export function dropOverriddenPromos(
+  prices: Readonly<Record<string, number>>,
+  overrides: Readonly<Record<string, number>>
+): Record<string, number> {
+  const promoKeys = Object.keys(overrides).map(key => promoKeyOf(key));
+  const dropped = new Set(promoKeys.filter(key => !Object.hasOwn(overrides, key)));
+  return Object.fromEntries(Object.entries(prices).filter(([key]) => !dropped.has(key)));
+}
+
+/**
+ * The price under `key` right now: its discount while that runs, else the
+ * list price. The clock is read at each call.
+ *
+ * @param prices - The effective price table.
+ * @param key - The list price key.
+ * @param promoEndsKey - The key of the discount's end.
+ * @returns USD, or undefined when the table has no list price.
+ * @example
+ * ```ts
+ * currentPrice({ a: 1, "a#promoUsd": 0.5, "a#promoEndsMs": 0 }, "a", "a#promoEndsMs"); // => 1
+ * ```
+ */
+function currentPrice(
+  prices: Readonly<Record<string, number>>,
+  key: string,
+  promoEndsKey: string
+): number | undefined {
+  const isPromo = Date.now() < (prices[promoEndsKey] ?? 0);
+  const promo = isPromo ? prices[promoKeyOf(key)] : undefined;
+  return promo ?? prices[key];
+}
+
+/**
+ * Finds the USD-per-second price for a model variant, at its discount while one runs.
  *
  * @param prices - The effective price table.
  * @param alias - The model alias.
@@ -161,7 +242,7 @@ export function lookupPrice(
   audio: boolean
 ): number {
   for (const key of priceKeys(alias, resolution, audio)) {
-    const price = prices[key];
+    const price = currentPrice(prices, key, `${key}#promoEndsMs`);
     if (price !== undefined) return price;
   }
   throw new Error(
@@ -347,9 +428,73 @@ function refTokenCostUsd(
 }
 
 /**
+ * Billed seconds of one input video.
+ *
+ * @param file - A request ref or source clip, resolved or not.
+ * @returns Seconds, 0 for a file that is no video, undefined when the length is not known.
+ * @example
+ * ```ts
+ * inputVideoSeconds({ $file: "cast/anna.png" }); // => 0
+ * inputVideoSeconds({ $ref: "s01.pencil" }); // => undefined
+ * ```
+ */
+function inputVideoSeconds(file: EstimateInput): number | undefined {
+  if (isResolvedFile(file)) return isVideoFile(file) ? videoFileSeconds(file.path) : 0;
+
+  // A `$file` shows its kind by extension; a `$ref` can be a video.
+  return "$file" in file && NOT_VIDEO_FILE.test(file.$file) ? 0 : undefined;
+}
+
+/**
+ * Billed seconds of a request's input videos. One unknown length makes the
+ * total at least the longest the model takes, so an estimate is never low.
+ * A source clip counts at most that much: the model reads only its end.
+ *
+ * @param model - The resolved catalog row.
+ * @param request - The video request.
+ * @returns Seconds.
+ * @example
+ * ```ts
+ * billedVideoSeconds(resolveFalModel("muse-video-2"), { model: "muse-video-2", prompt: "p", refs: [{ $ref: "pencil" }] }); // => 30
+ * ```
+ */
+function billedVideoSeconds(model: ResolvedFalModel, request: EstimateRequest): number {
+  const longest = model.limits?.maxVideoSec ?? model.maxVideoRefSec;
+  if (model.sourceVideo === true) {
+    const seconds = request.image === undefined ? undefined : inputVideoSeconds(request.image);
+    return Math.min(seconds ?? longest, longest);
+  }
+
+  const references: readonly EstimateInput[] = request.refs ?? [];
+  const lengths = references.map(file => inputVideoSeconds(file));
+  const known = lengths.reduce<number>((total, seconds) => total + (seconds ?? 0), 0);
+  return lengths.includes(undefined) ? Math.max(known, longest) : known;
+}
+
+/**
+ * USD for the seconds of the input videos, for a model with a
+ * `<alias>#videoRefUsdPerSec` price; 0 for every other model.
+ *
+ * @param prices - The effective price table.
+ * @param model - The resolved catalog row.
+ * @param alias - The alias its price rows are under.
+ * @param request - The video request.
+ * @returns Surcharge in USD (unrounded).
+ */
+function inputVideoCostUsd(
+  prices: Readonly<Record<string, number>>,
+  model: ResolvedFalModel,
+  alias: string,
+  request: EstimateRequest
+): number {
+  const usdPerSec = currentPrice(prices, `${alias}${VIDEO_REF_SUFFIX}`, `${alias}#promoEndsMs`);
+  return usdPerSec === undefined ? 0 : billedVideoSeconds(model, request) * usdPerSec;
+}
+
+/**
  * Cost of a video request: seconds x USD per second of its model variant,
- * plus the reference-token or reference-image surcharge for models billed
- * that way. Estimate and actual cost both come from here; reference images
+ * plus the input-video, reference-token or reference-image surcharge for
+ * models billed that way. Estimate and actual cost both come from here; reference images
  * are sized from their file headers once resolved, and priced at the worst
  * case before.
  *
@@ -360,17 +505,20 @@ function refTokenCostUsd(
  */
 export function videoCostUsd(ctx: FalContext, request: EstimateRequest): number {
   const model = resolveFalModel(request.model);
+  const alias = model.priceAlias ?? model.alias;
   const prices = resolvePrices(ctx);
   const perSecond = lookupPrice(
     prices,
-    model.alias,
+    alias,
     modelResolution(model, request),
     modelAudio(model, request)
   );
 
-  // Reference surcharges: tokens (H3 Max) or images beyond the free count (H3).
+  // Reference surcharges: tokens (H3 Max), images beyond the free count (H3), input video seconds (Muse).
   const surcharge =
-    refTokenCostUsd(prices, model.alias, request) + refImageCostUsd(prices, model.alias, request);
+    refTokenCostUsd(prices, alias, request) +
+    refImageCostUsd(prices, alias, request) +
+    inputVideoCostUsd(prices, model, alias, request);
 
   const usd = requestSeconds(request) * perSecond + surcharge;
   return Math.round(usd * MICRO_DOLLARS) / MICRO_DOLLARS;

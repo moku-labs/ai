@@ -357,3 +357,20 @@ export function webpHeader(
     ...payload
   ]);
 }
+
+/** One mp4 box: 32-bit size, type, payload. */
+function mp4Box(type: string, payload: number[]): number[] {
+  return [...bigEndian(payload.length + 8, 4), ...asciiBytes(type), ...payload];
+}
+
+/** The smallest mp4 with a length: `ftyp`, then `moov` > `mvhd` (version 0, or 1 with 64-bit fields). */
+export function mp4OfSeconds(seconds: number, version: 0 | 1 = 0): Uint8Array {
+  const duration = Math.round(seconds * 1000);
+  const dates = Array.from({ length: version === 1 ? 16 : 8 }, () => 0);
+  const durationBytes = [...(version === 1 ? [0, 0, 0, 0] : []), ...bigEndian(duration, 4)];
+  const mvhd = [version, 0, 0, 0, ...dates, ...bigEndian(1000, 4), ...durationBytes];
+  return new Uint8Array([
+    ...mp4Box("ftyp", asciiBytes("isom")),
+    ...mp4Box("moov", mp4Box("mvhd", mvhd))
+  ]);
+}
