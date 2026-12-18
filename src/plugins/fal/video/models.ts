@@ -6,6 +6,8 @@
  * field through.
  */
 import type { EstimateRequest, VideoFile, VideoRequest } from "../../video/contract";
+import type { MuseBody } from "./muse";
+import { museContinueBody, museEndpoint, museLimits, museReferenceBody } from "./muse";
 
 /**
  * A model alias this plugin accepts in `request.model`.
@@ -35,7 +37,9 @@ export type FalAlias =
   | "vidu-q3-ref"
   | "gemini-omni-1.1-flash"
   | "gemini-omni-1.1-flash-ref"
-  | "gemini-omni-1.2-flash-ref";
+  | "gemini-omni-1.2-flash-ref"
+  | "muse-video-2"
+  | "muse-video-2-continue";
 
 /**
  * Everything a body builder needs, already resolved: uploaded URLs,
@@ -72,6 +76,22 @@ export type BodyInput = {
   audio: boolean;
   /** Negative prompt, when given. */
   negative: string | undefined;
+};
+
+/**
+ * The body input of a model whose first frame is optional.
+ *
+ * @example
+ * ```ts
+ * const input: OptionalImageBodyInput = {
+ *   prompt: "push-in", imageUrl: undefined, endImageUrl: undefined, refUrls: [], audioRefUrls: [],
+ *   videoRefUrls: [], seconds: 5, resolution: "720p", aspect: "9:16", audio: false, negative: undefined
+ * };
+ * ```
+ */
+export type OptionalImageBodyInput = Omit<BodyInput, "imageUrl"> & {
+  /** URL (or data URI) of the first frame, undefined when the request has none. */
+  imageUrl: string | undefined;
 };
 
 /**
@@ -415,7 +435,33 @@ export type FalBody =
   | ViduImageBody
   | ViduReferenceBody
   | GeminiOmniImageBody
-  | GeminiOmniReferenceBody;
+  | GeminiOmniReferenceBody
+  | MuseBody;
+
+/**
+ * Limits the plugin checks before any upload, for a row that states them.
+ *
+ * @example
+ * ```ts
+ * const limits: ClipLimits = {
+ *   minSeconds: 4, maxSeconds: 30, resolutions: ["720p"], maxPromptChars: 10_000, minVideoSec: 4, maxVideoSec: 30
+ * };
+ * ```
+ */
+export type ClipLimits = {
+  /** Shortest clip, whole seconds. */
+  minSeconds: number;
+  /** Longest clip, whole seconds. */
+  maxSeconds: number;
+  /** The resolutions the model renders. */
+  resolutions: readonly string[];
+  /** Longest prompt, characters. */
+  maxPromptChars: number;
+  /** Shortest input video, seconds. */
+  minVideoSec: number;
+  /** Longest input video the model reads, all guide videos together, seconds. */
+  maxVideoSec: number;
+};
 
 /**
  * One catalog row: fal endpoint, default resolution, audio and end-frame
@@ -432,8 +478,8 @@ export type FalBody =
  * ```
  */
 export type FalModel = {
-  /** fal endpoint id, appended to `config.queueUrl`. */
-  endpoint: string;
+  /** fal endpoint id, appended to `config.queueUrl`, or a function that picks it from the uploaded inputs. */
+  endpoint: string | ((urls: UploadedUrls) => string);
   /** Default resolution; absent when the model takes none. */
   resolution?: string;
   /** Whether the model can generate native audio. */
@@ -448,12 +494,29 @@ export type FalModel = {
   maxVideoRefs: number;
   /**
    * Longest combined length of the reference videos fal accepts, seconds (0 = none taken).
-   * Data for the caller: the plugin sends videos as given and does not probe their length.
+   * Data for the caller: the plugin reads video lengths only for a row with `limits`.
    */
   maxVideoRefSec: number;
-  /** Builds the typed request body. */
-  body: (input: BodyInput) => FalBody;
-};
+  /** Limits checked before any upload; absent when only fal checks them. */
+  limits?: ClipLimits;
+  /** True when `request.image` holds the video to continue, not a first frame. */
+  sourceVideo?: boolean;
+  /** The alias whose price rows this row uses; absent means its own. */
+  priceAlias?: FalAlias;
+} & (
+  | {
+      /** The first frame is required. */
+      imageOptional?: false;
+      /** Builds the typed request body. */
+      body: (input: BodyInput) => FalBody;
+    }
+  | {
+      /** The request may have no first frame; its slot then goes to one more reference image. */
+      imageOptional: true;
+      /** Builds the typed request body. */
+      body: (input: OptionalImageBodyInput) => FalBody;
+    }
+);
 
 /**
  * A catalog row together with the alias it was found under.
@@ -492,8 +555,8 @@ export type SplitReferences = {
  * ```
  */
 export type UploadedUrls = {
-  /** First frame. */
-  image: string;
+  /** First frame; undefined when the request has none. */
+  image?: string | undefined;
   /** End frame; present only when the request has one. */
   endImage?: string;
   /** Reference images, already checked against the model's limit. */
@@ -872,7 +935,8 @@ function geminiOmniReferenceBody(input: BodyInput): GeminiOmniReferenceBody {
  * 2026-09-26: H3 as H3 Max; Gemini takes 3 clips of at most 3 s each.
  * Gemini Omni Flash 1.2 ref takes one clip of at most 3 s (Google's rule for
  * an 11–15 s clip, measured on fal 2026-11-20: a 4.88 s clip refused, 3 s
- * passed), so one clip of 3 s fits every length. End
+ * passed), so one clip of 3 s fits every length. Muse Video 2 follows the fal
+ * schemas of 2026-12-18 (`./muse.ts`). End
  * frames follow the fal schemas of 2026-09-29: `end_image_url` on the seven
  * image-to-video rows with `endFrame: true`; Veo 3.1 Fast has none.
  * Wan 3.0 ref and both Kling O3 rows follow three sources of 2026-10-02, the
@@ -1114,6 +1178,36 @@ export const falModels: Readonly<Record<FalAlias, FalModel>> = {
     maxVideoRefs: 1,
     maxVideoRefSec: 3,
     body: geminiOmniReferenceBody
+  },
+  "muse-video-2": {
+    // reference-to-video, or video-to-video when there are video refs.
+    endpoint: urls => museEndpoint({ videoRefs: urls.videoRefs }),
+    resolution: museLimits.resolutions[0],
+    audio: true,
+    endFrame: false,
+    // The first frame takes @Image1.
+    maxRefs: museLimits.maxImages - 1,
+    maxAudioRefs: museLimits.maxAudios,
+    maxVideoRefs: museLimits.maxVideos,
+    maxVideoRefSec: museLimits.maxVideoSec,
+    limits: museLimits,
+    imageOptional: true,
+    body: museReferenceBody
+  },
+  "muse-video-2-continue": {
+    endpoint: urls => museEndpoint({ source: urls.image, videoRefs: urls.videoRefs }),
+    resolution: museLimits.resolutions[0],
+    audio: true,
+    endFrame: false,
+    // The source clip takes no image slot.
+    maxRefs: museLimits.maxImages,
+    maxAudioRefs: museLimits.maxAudios,
+    maxVideoRefs: 0,
+    maxVideoRefSec: 0,
+    limits: museLimits,
+    sourceVideo: true,
+    priceAlias: "muse-video-2",
+    body: museContinueBody
   }
 };
 
@@ -1124,7 +1218,7 @@ export const falModels: Readonly<Record<FalAlias, FalModel>> = {
  * @example
  * ```ts
  * falAliases(); // => ["seedance-2.5", "seedance-2.5-ref", "minimax-h3", "minimax-h3-max-ref", "minimax-h3-max-i2v", "minimax-h3-ref", "minimax-h3-max-extend", "kling-3-pro", "kling-o3-ref",
- * //   "kling-o3-v2v-ref", "seedance-2.0-mini", "seedance-2.0-mini-ref", "seedance-2.0-ref", "wan-3.0-ref", "veo-3.1-fast", "vidu-q3", "vidu-q3-ref", "gemini-omni-1.1-flash", "gemini-omni-1.1-flash-ref", "gemini-omni-1.2-flash-ref"]
+ * //   "kling-o3-v2v-ref", "seedance-2.0-mini", "seedance-2.0-mini-ref", "seedance-2.0-ref", "wan-3.0-ref", "veo-3.1-fast", "vidu-q3", "vidu-q3-ref", "gemini-omni-1.1-flash", "gemini-omni-1.1-flash-ref", "gemini-omni-1.2-flash-ref", "muse-video-2", "muse-video-2-continue"]
  * ```
  */
 export function falAliases(): string[] {
@@ -1226,6 +1320,39 @@ export function modelAudio(model: FalModel, request: EstimateRequest): boolean {
 }
 
 /**
+ * The fal endpoint a request goes to.
+ *
+ * @param model - The catalog row.
+ * @param urls - The uploaded inputs.
+ * @returns The endpoint id.
+ * @example
+ * ```ts
+ * modelEndpoint(resolveFalModel("muse-video-2"), { refs: [], audioRefs: [], videoRefs: ["https://cdn/pencil.mp4"] });
+ * // => "meta/muse-video-2/video-to-video"
+ * ```
+ */
+export function modelEndpoint(model: FalModel, urls: UploadedUrls): string {
+  return typeof model.endpoint === "string" ? model.endpoint : model.endpoint(urls);
+}
+
+/**
+ * The two-line error for a request without the `image` its model needs.
+ *
+ * @param alias - The model alias.
+ * @returns A plain (terminal) error.
+ * @example
+ * ```ts
+ * missingImageError("minimax-h3").message;
+ * // => '[ai] fal model "minimax-h3" needs an image.\n  Set input.image to a $ref or $file.'
+ * ```
+ */
+export function missingImageError(alias: string): Error {
+  return new Error(
+    `[ai] fal model "${alias}" needs an image.\n  Set input.image to a $ref or $file.`
+  );
+}
+
+/**
  * Builds the JSON body POSTed to the model's endpoint: the typed model body
  * with `request.params` merged last. The result is the wire payload, open by
  * contract because `params` is arbitrary pass-through.
@@ -1234,6 +1361,7 @@ export function modelAudio(model: FalModel, request: EstimateRequest): boolean {
  * @param request - The video request.
  * @param urls - Uploaded URLs (or data URIs) of the first frame, end frame, image refs, audio refs and video refs.
  * @returns The request body.
+ * @throws {Error} A plain (terminal) error when the model needs a first frame and there is none.
  * @example
  * ```ts
  * buildFalBody(resolveFalModel("minimax-h3"), { model: "minimax-h3", prompt: "push-in", seconds: 5 }, { image: "https://cdn/a.png", refs: [], audioRefs: [], videoRefs: [] });
@@ -1245,7 +1373,7 @@ export function buildFalBody(
   request: VideoRequest,
   urls: UploadedUrls
 ): Record<string, unknown> {
-  const body = model.body({
+  const input: OptionalImageBodyInput = {
     prompt: request.prompt,
     imageUrl: urls.image,
     endImageUrl: urls.endImage,
@@ -1257,6 +1385,10 @@ export function buildFalBody(
     aspect: request.aspect ?? DEFAULT_ASPECT,
     audio: modelAudio(model, request),
     negative: request.negative
-  });
-  return { ...body, ...request.params };
+  };
+  if (model.imageOptional === true) return { ...model.body(input), ...request.params };
+
+  // Every other model needs its first frame.
+  if (input.imageUrl === undefined) throw missingImageError(request.model);
+  return { ...model.body({ ...input, imageUrl: input.imageUrl }), ...request.params };
 }

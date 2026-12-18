@@ -43,10 +43,12 @@ type ModelLister = (prices: Readonly<Record<string, number>>) => FalModelInfo[];
  */
 function videoModels(prices: Readonly<Record<string, number>>): FalModelInfo[] {
   return falAliases().map(alias => {
-    const resolution = modelResolution(resolveFalModel(alias), { model: alias, prompt: "" });
+    const model = resolveFalModel(alias);
+    const resolution = modelResolution(model, { model: alias, prompt: "" });
+    const priceAlias = model.priceAlias ?? alias;
     return {
       id: alias,
-      price: { usd: lookupPrice(prices, alias, resolution, false), per: "second" }
+      price: { usd: lookupPrice(prices, priceAlias, resolution, false), per: "second" }
     };
   });
 }

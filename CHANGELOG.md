@@ -7,6 +7,13 @@ All notable changes to `@moku-labs/ai` are listed here. The format follows
 
 ### Added
 
+- **fal: Muse Video 2.** The alias `muse-video-2` posts to `meta/muse-video-2/reference-to-video`, or to
+  `…/video-to-video` when the request has video refs (guides). The first frame is optional. The alias
+  `muse-video-2-continue` continues the clip in `input.image` on `…/continue-video`. Length (whole seconds, 4 to 30),
+  resolution (720p), counts, prompt length and guide lengths (from 4 s each, 30 s together) are checked before any
+  upload. Price: $0.08 per output second and per input video second, half of both until midnight Pacific on
+  January 1, 2027; the clock is read at each call. An unresolved or unreadable guide counts as 30 s. An override of
+  a list price drops its discount.
 - **claude: teamclaude mode.** `claude: { teamclaude: { url, ensure?, bin?, pollMs? } }` puts every `claude -p` call
   behind a failure-driven gate. The gate starts open and reads no status at start or per call. A call that fails
   with `offline` or `limit` closes it and waits; ONE poll timer then reads `GET <url>/teamclaude/status` every

@@ -50,7 +50,7 @@ Set via `createApp({ pluginConfigs: { fal: { ... } } })`. Flat keys only (shallo
 ```
 index.ts types.ts errors.ts state.ts api.ts log.ts prices.ts   prices.ts = merge + prefix only
 client/  http.ts queue.ts upload.ts                  shared: fetch + errors, queue + wait, generic upload
-video/   handler.ts job.ts models.ts prices.ts image-size.ts upload.ts
+video/   handler.ts job.ts models.ts muse.ts limits.ts prices.ts image-size.ts mp4-duration.ts upload.ts
 image/   handler.ts models.ts prices.ts
 llm/     handler.ts chat.ts conversation.ts models.ts prices.ts tokens.ts
 music/   handler.ts models.ts prices.ts
@@ -90,6 +90,8 @@ Each task directory owns its models and prices; a new model touches one director
 | `gemini-omni-1.1-flash` | `google/gemini-omni-flash/v1.1/image-to-video` | `image_url` | `end_image_url` | none | none | none | 0 | integer 3-10 | no flag |
 | `gemini-omni-1.1-flash-ref` | `google/gemini-omni-flash/v1.1/reference-to-video` | `image_urls[0]` (`<IMAGE_REF_0>` in the prompt) | none | rest of `image_urls` (max 9) | none | `reference_video_urls` (max 3) | 3 s each (9 s combined) | integer 3-10 | no flag |
 | `gemini-omni-1.2-flash-ref` | `google/gemini-omni-flash/v1.2/reference-to-video` | `image_urls[0]` (named in plain words: "the first image") | none | rest of `image_urls` (max 9) | none | `reference_video_urls` (max 1) | 3 s | integer 3-15 | no flag |
+| `muse-video-2` | `meta/muse-video-2/video-to-video` with a video ref, else `meta/muse-video-2/reference-to-video` | `reference_image_urls[0]` (`@Image1` in the prompt), optional | none | rest of `reference_image_urls` (max 19; 20 without a first frame) | `reference_audio_urls` (max 5) | `video_urls` (max 5, `@Video1`…) | 30 s combined, from 4 s each | integer 4-30 | always on |
+| `muse-video-2-continue` | `meta/muse-video-2/continue-video` | `video_url` (the source clip, from `input.image`) | none | `reference_image_urls` (max 20, `@Image1`…) | `reference_audio_urls` (max 5) | none | 0 | integer 4-30, new footage only | always on |
 
 Video-ref limits are from the fal model pages of 2026-09-25; `minimax-h3-ref` and the Gemini Omni rows
 from the fal schemas of 2026-09-26. End frames and the `minimax-h3-max-i2v` row are from the fal schemas
@@ -113,9 +115,9 @@ sources differ, the strictest value is used. The catalog checks only the counts;
 | Resolution | `480p` / `720p` / `1080p` | none | none |
 | Aspect | `adaptive`, `16:9`, `4:3`, `1:1`, `3:4`, `9:16` | `16:9`, `9:16`, `1:1` | `auto`, `16:9`, `9:16`, `1:1` |
 
-Request fields map as: `prompt`, `image` (required), `endImage` (see below), `refs`, `seconds` (default 5), `aspect` (default `9:16`,
+Request fields map as: `prompt`, `image` (required, except on `muse-video-2`), `endImage` (see below), `refs`, `seconds` (default 5), `aspect` (default `9:16`,
 sent where the model takes `aspect_ratio`; `vidu-q3` has none, its clip takes the image's aspect),
-`resolution` (default `720p` Seedance, Wan, Veo, Vidu and Gemini Omni, `768P` MiniMax; fal's own H3 default is 2K), `audio` (default off),
+`resolution` (default `720p` Seedance, Wan, Veo, Vidu, Gemini Omni and Muse, `768P` MiniMax; fal's own H3 default is 2K), `audio` (default off),
 `negative` (only `kling-3-pro` and `veo-3.1-fast` have `negative_prompt`; the other fal schemas have no
 negative field, so it is not sent). `request.params` is merged last into the body, so any model field can
 be set from the build file.
@@ -159,8 +161,8 @@ Any other model fails the item with a terminal error before any upload:
 
 **Video refs.** `minimax-h3-max-ref`, `minimax-h3-ref`, `wan-3.0-ref`, `gemini-omni-1.1-flash-ref` and `gemini-omni-1.2-flash-ref` send them as `reference_video_urls`; the Seedance reference models send
 them as `video_urls`; `kling-o3-v2v-ref` sends its one video ref as `video_url`. A body gets the field only when the request has video refs.
-`kling-o3-v2v-ref` needs its video ref: without one fal answers 422 (`video_url` is required). The plugin does not read
-clip lengths: `maxVideoRefSec` is data for the caller, which keeps the clips within it. The plugin does not
+`kling-o3-v2v-ref` needs its video ref: without one fal answers 422 (`video_url` is required). The plugin reads
+clip lengths for Muse only. For the others `maxVideoRefSec` is data for the caller, which keeps the clips within it. The plugin does not
 check fal's 12-file cap on H3 Max (first frame and every ref) either.
 
 **Kling O3 video-to-video reference.** `kling-o3-v2v-ref` keeps the motion and camera of the reference video.
@@ -180,6 +182,44 @@ example `{ $ref: s01.kling }`. It goes out as `video_url`: 1.625-60 s, up to 50 
 what happens next, not what the source shows. The body sends `output: "continuation"`, so only the new footage comes
 back, and `enable_prompt_expansion: false`. It sends no `aspect_ratio`: fal's `auto` keeps the source's aspect.
 Any of these can be changed with `params`. The plugin does not check the source's length, size or MIME type.
+
+**Muse Video 2.** One alias, `muse-video-2`; the inputs pick the mode:
+
+| Request | Mode | fal endpoint |
+| --- | --- | --- |
+| no video ref | reference | `meta/muse-video-2/reference-to-video` |
+| 1 to 5 video refs | guided | `meta/muse-video-2/video-to-video` |
+| `muse-video-2-continue`, the source clip in `input.image` | continue | `meta/muse-video-2/continue-video` |
+
+```yaml
+  - id: s01.clip
+    task: video
+    provider: fal
+    input:
+      model: muse-video-2
+      prompt: "@Video1 is a rough line drawing, a guide only. Shot 1 opens on @Image1: ..."
+      image: { $ref: s01.frame }
+      refs: [{ $ref: s01.face }, { $file: pencil.mp4 }]
+      seconds: 9
+```
+
+The body has no seed and no audio flag: the model always makes sound. An empty list is never sent. These limits
+are checked before any upload (fal schemas of 2026-12-18); a broken one is a terminal error:
+
+| Limit | Value |
+| --- | --- |
+| `seconds` | a whole number, 4 to 30 |
+| `resolution` | `720p` only |
+| Prompt | 10,000 characters |
+| Images | 20 with the first frame |
+| Guide videos | 5, each from 4 s, 30 s together |
+| Audio refs | 5 |
+| Source of a continuation | from 4 s; fal sends the model its last 30 s |
+| `image` | an image on `muse-video-2`, a video on `muse-video-2-continue` |
+
+Lengths come from the `mvhd` box of an mp4 or mov. A file without a readable length (webm, a fragmented mp4) passes
+the check and fal decides. `estimate` prices a request and checks none of these limits. fal's `X-Fal-Store-IO` and
+object-lifetime headers cannot be set: the plugin has no custom headers.
 
 ### Video prices (USD per second)
 
@@ -203,13 +243,36 @@ Any of these can be changed with `params`. The plugin does not check the source'
 | `vidu-q3-ref@360p` / `@540p` / `@720p` / `@1080p` | 0.07 / 0.07 / 0.154 / 0.154 |
 | `gemini-omni-1.1-flash@360p` / `@720p` / `@1080p` / `@4k`, same for `gemini-omni-1.1-flash-ref` | 0.03 / 0.10 / 0.15 / 0.30 |
 | `gemini-omni-1.2-flash-ref@360p` / `@720p` / `@1080p` / `@4k` | 0.0273 / 0.0819 / 0.1229 / 0.2457 |
+| `muse-video-2` (also `muse-video-2-continue`), per output second and per input video second | 0.08; 0.04 until 2027-01-01 00:00 Pacific |
 
 Lookup order: `<alias>@<resolution>`, then `<alias>+audio` when audio is on, then `<alias>`.
 `veo-3.1-fast` has a resolution row only for `4k`. At `720p` it takes `veo-3.1-fast+audio` with audio on,
 `veo-3.1-fast` with audio off.
-Cost = seconds × USD/s + reference-token or reference-image surcharge. `estimate` and the recorded cost use the same function.
-fal also bills `wan-3.0-ref` for the seconds of its reference videos. The plugin does not read clip lengths, so
+Cost = seconds × USD/s + input-video, reference-token or reference-image surcharge. `estimate` and the recorded cost use the same function.
+fal also bills `wan-3.0-ref` for the seconds of its reference videos. The plugin does not read their lengths, so
 the estimate counts the output seconds only.
+
+**Muse Video 2 (`muse-video-2`, `muse-video-2-continue`).** Cost = (output seconds + input video seconds) × rate.
+Both aliases read these keys:
+
+| Key | Value |
+| --- | --- |
+| `muse-video-2` | 0.08 |
+| `muse-video-2#videoRefUsdPerSec` | 0.08 |
+| `muse-video-2#promoUsd` | 0.04 |
+| `muse-video-2#promoVideoRefUsdPerSec` | 0.04 |
+| `muse-video-2#promoEndsMs` | 2027-01-01 08:00 UTC, epoch milliseconds |
+
+- The clock is read at each call, so a running process changes the rate by itself. The recorded cost uses the rate
+  at the moment the clip is downloaded.
+- fal says "until midnight Pacific on January 1, 2027". The table takes the start of that day, so a clip made on
+  January 1 is never priced too low.
+- An unresolved `$ref`, a video `$file` or an unreadable guide counts as 30 s. An image or audio `$file` counts as 0.
+  A source clip counts 30 s at most. Not verified against a fal bill.
+- An override of a list price also drops its discount: `{ "muse-video-2": 0.08 }` is 0.08 on every date. Override
+  `#videoRefUsdPerSec` too for the input side.
+
+Example: 9 s with an 8.46 s guide is 0.6984 with the discount, 1.3968 after it.
 
 **Reference tokens (`minimax-h3-max-ref`, `minimax-h3-max-extend`).** Keys `<alias>#refTokensIncluded` (4096) and
 `<alias>#refTokenUsdPer1k` (0.02). Surcharge = max(0, tokens − 4096) × 0.02 / 1000. Tokens:
@@ -241,7 +304,7 @@ Seedance 2.5 and 2.0 Mini 1080p have no bundled price. Add `seedance-2.5@1080p` 
 ### Video job protocol
 
 1. **Upload.** `storage`: `POST uploadUrl { file_name, content_type }` → `{ upload_url, file_url }`, then
-   `PUT upload_url` with the bytes. The first frame goes first, then every ref (image, audio, video) and the
+   `PUT upload_url` with the bytes. The first frame goes first (without one, the first ref), then every ref (image, audio, video) and the
    end frame, last, in parallel, 4 at a time. On any failure, a `data:<mime>;base64,...` URI for this and later files, logged
    once as `fal:upload:fallback`.
    **Upload cache.** Each storage URL is kept for the process in `state.uploads`, keyed

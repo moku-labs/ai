@@ -37,8 +37,16 @@ import { createRequestLog, withRequestLog } from "../log";
 import type { FalContext } from "../types";
 import type { FalJob } from "./job";
 import { decodeJobId, encodeJobId, hasJobError, parseVideoResult } from "./job";
+import { checkClipLimits } from "./limits";
 import type { ResolvedFalModel, SplitReferences, UploadedUrls } from "./models";
-import { buildFalBody, endFrameAliases, requestSeconds, resolveFalModel } from "./models";
+import {
+  buildFalBody,
+  endFrameAliases,
+  missingImageError,
+  modelEndpoint,
+  requestSeconds,
+  resolveFalModel
+} from "./models";
 import { videoCostUsd } from "./prices";
 import { uploadInputs } from "./upload";
 
@@ -84,25 +92,42 @@ const JOB_VERDICT_STATUSES: ReadonlySet<number> = new Set([BAD_REQUEST, UNPROCES
 const RETRY_STATUS = 503;
 
 /**
- * Returns the request's first frame; every current alias needs one.
+ * Returns the request's first frame; only a row with `imageOptional` goes without one.
  *
  * @param model - The resolved catalog row.
  * @param request - The video request.
- * @returns The first frame.
- * @throws {Error} A plain (terminal) two-line error when there is no image.
+ * @returns The first frame, or undefined when the model can go without one.
+ * @throws {Error} A plain (terminal) two-line error when the model needs an image and there is none.
  * @example
  * ```ts
  * requireImage(resolveFalModel("minimax-h3"), { model: "minimax-h3", prompt: "p" });
  * // throws: '[ai] fal model "minimax-h3" needs an image.\n  Set input.image to a $ref or $file.'
  * ```
  */
-function requireImage(model: ResolvedFalModel, request: VideoRequest): VideoFile {
-  if (request.image === undefined) {
-    throw new Error(
-      `[ai] fal model "${model.alias}" needs an image.\n  Set input.image to a $ref or $file.`
-    );
+function requireImage(model: ResolvedFalModel, request: VideoRequest): VideoFile | undefined {
+  if (request.image === undefined && model.imageOptional !== true) {
+    throw missingImageError(model.alias);
   }
   return request.image;
+}
+
+/**
+ * The row with its reference-image limit for this request: without a first
+ * frame, a model that can go without one has its slot free for one more ref.
+ *
+ * @param model - The resolved catalog row.
+ * @param image - The first frame, if any.
+ * @returns The row to check the refs against.
+ * @example
+ * ```ts
+ * withFreeImageSlot(resolveFalModel("muse-video-2"), undefined).maxRefs; // => 20
+ * ```
+ */
+function withFreeImageSlot(
+  model: ResolvedFalModel,
+  image: VideoFile | undefined
+): ResolvedFalModel {
+  return image === undefined ? { ...model, maxRefs: model.maxRefs + 1 } : model;
 }
 
 /**
@@ -289,7 +314,7 @@ export function splitReferences(
  *
  * @param body - The posted body.
  * @param urls - The uploaded URLs.
- * @param image - The first frame.
+ * @param image - The first frame, if any.
  * @param references - The request's refs, split.
  * @returns The files, in the order their URLs appear in `image_urls`.
  * @example
@@ -303,12 +328,12 @@ export function splitReferences(
 function imageUrlFiles(
   body: Record<string, unknown>,
   urls: UploadedUrls,
-  image: VideoFile,
+  image: VideoFile | undefined,
   references: SplitReferences
 ): readonly VideoFile[] {
   const imageUrls = body.image_urls;
-  const leadsWithFirstFrame = Array.isArray(imageUrls) && imageUrls[0] === urls.image;
-  return leadsWithFirstFrame ? [image, ...references.images] : references.images;
+  if (image === undefined || !Array.isArray(imageUrls)) return references.images;
+  return imageUrls[0] === urls.image ? [image, ...references.images] : references.images;
 }
 
 /**
@@ -337,16 +362,18 @@ async function submitVideo(
   const apiKey = resolveApiKey(ctx);
 
   // Check the refs against the model's limits, then upload every input.
-  const references = splitReferences(model, request.refs ?? []);
+  const references = splitReferences(withFreeImageSlot(model, image), request.refs ?? []);
+  checkClipLimits(model, request, references);
   const urls = await uploadInputs(ctx, image, references, { apiKey, signal }, request.endImage);
   signal?.throwIfAborted();
 
-  // Build the body and its log entry.
+  // Pick the endpoint, build the body and its log entry.
+  const endpoint = modelEndpoint(model, urls);
   const body = buildFalBody(model, request, urls);
   const entry: RequestLogEntry = {
     task: "video",
     model: model.alias,
-    endpoint: model.endpoint,
+    endpoint,
     prompt: readString(body, "prompt") ?? request.prompt,
     body,
     files: imageUrlFiles(body, urls, image, references)
@@ -356,7 +383,7 @@ async function submitVideo(
   const job = await withRequestLog(
     requestLog,
     entry,
-    () => submitJob(ctx, model.endpoint, body, { apiKey, timeoutMs: ctx.config.timeoutMs }),
+    () => submitJob(ctx, endpoint, body, { apiKey, timeoutMs: ctx.config.timeoutMs }),
     submitted => submitted.requestId
   );
   ctx.log.info("fal:video:submitted", {
