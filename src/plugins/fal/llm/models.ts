@@ -14,6 +14,7 @@
  */
 export const llmModels: readonly string[] = [
   "anthropic/claude-opus-5.5",
+  "anthropic/claude-opus-5.6",
   "anthropic/claude-sonnet-5",
   "openai/gpt-6-sol",
   "openai/gpt-6-astra",

@@ -31,6 +31,7 @@ function bundled(model: string) {
 
 describe("anthropic prices: bundled table", () => {
   it.each([
+    ["claude-opus-5-6", [4, 20, 0.2, 5, 8]],
     ["claude-opus-5-5", [4, 20, 0.2, 5, 8]],
     ["claude-sonnet-5-5", [2, 10, 0.1, 2.5, 4]],
     ["claude-sonnet-5", [2, 10, 0.2, 2.5, 4]],

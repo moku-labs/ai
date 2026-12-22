@@ -38,6 +38,13 @@ export type TokenCounts = {
  * ```
  */
 export const bundledPrices: Readonly<Record<string, AnthropicPrice>> = {
+  "claude-opus-5-6": {
+    inputPerM: 4,
+    outputPerM: 20,
+    cacheReadPerM: 0.2,
+    cacheWrite5mPerM: 5,
+    cacheWrite1hPerM: 8
+  },
   "claude-opus-5-5": {
     inputPerM: 4,
     outputPerM: 20,

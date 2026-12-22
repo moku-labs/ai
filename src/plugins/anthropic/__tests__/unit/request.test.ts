@@ -652,6 +652,7 @@ describe("anthropic prompt-gen request: input and model", () => {
   it.each([
     [undefined, "claude-opus-5-5"],
     ["default", "claude-opus-5-5"],
+    ["anthropic/claude-opus-5.6", "claude-opus-5-6"],
     ["anthropic/claude-opus-5.5", "claude-opus-5-5"],
     ["anthropic/claude-sonnet-5.5", "claude-sonnet-5-5"],
     ["anthropic/claude-sonnet-5", "claude-sonnet-5"],

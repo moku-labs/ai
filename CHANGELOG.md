@@ -7,6 +7,9 @@ All notable changes to `@moku-labs/ai` are listed here. The format follows
 
 ### Added
 
+- **anthropic, fal: Claude Opus 5.6.** The alias `anthropic/claude-opus-5.6` runs on `claude-opus-5-6`, 4 / 20 USD per 1M,
+  cache read 0.20, cache writes 5 and 8: the prices of Opus 5.5. `app.fal.models("prompt-gen")` lists it. The defaults
+  stay on Opus 5.5.
 - **fal: Muse Video 2.** The alias `muse-video-2` posts to `meta/muse-video-2/reference-to-video`, or to
   `…/video-to-video` when the request has video refs (guides). The first frame is optional. The alias
   `muse-video-2-continue` continues the clip in `input.image` on `…/continue-video`. Length (whole seconds, 4 to 30),

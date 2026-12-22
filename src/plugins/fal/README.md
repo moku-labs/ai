@@ -419,6 +419,7 @@ sent as is and needs a price. `app.fal.models("prompt-gen")` lists:
 | OpenRouter id | In USD / M tokens | Out USD / M tokens |
 | --- | --- | --- |
 | `anthropic/claude-opus-5.5` (default) | 4 | 20 |
+| `anthropic/claude-opus-5.6` | 4 | 20 |
 | `anthropic/claude-sonnet-5` | 2 | 10 |
 | `openai/gpt-6-sol` | 2 | 10 |
 | `openai/gpt-6-astra` | 10 | 50 |
