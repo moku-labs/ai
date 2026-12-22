@@ -52,6 +52,7 @@ USD per 1M tokens (`prices.ts`). Cache writes are priced per lifetime.
 
 | Model | Input | Output | Cache read | Cache write 5m | Cache write 1h | Long context |
 |---|---|---|---|---|---|---|
+| `claude-opus-5-6` | 4 | 20 | 0.20 | 5 | 8 | — |
 | `claude-opus-5-5` | 4 | 20 | 0.20 | 5 | 8 | — |
 | `claude-sonnet-5-5` | 2 | 10 | 0.10 | 2.50 | 4 | — |
 | `claude-sonnet-5` | 2 | 10 | 0.20 | 2.50 | 4 | — |
@@ -63,6 +64,7 @@ Aliases (`models.ts`), the fal/OpenRouter ids the studio uses today:
 
 | Alias | Native id |
 |---|---|
+| `anthropic/claude-opus-5.6` | `claude-opus-5-6` |
 | `anthropic/claude-opus-5.5` | `claude-opus-5-5` |
 | `anthropic/claude-sonnet-5.5` | `claude-sonnet-5-5` |
 | `anthropic/claude-sonnet-5` | `claude-sonnet-5` |

@@ -9,10 +9,11 @@ import { createFakeEnv, createTestCtx } from "./fixtures";
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe("createFalApi().models()", () => {
-  it("lists the eight prompt-gen models with their per-M-token prices", () => {
+  it("lists the nine prompt-gen models with their per-M-token prices", () => {
     const models = createFalApi(createTestCtx()).models("prompt-gen");
     expect(models).toEqual([
       { id: "anthropic/claude-opus-5.5", price: { inputPerM: 4, outputPerM: 20 } },
+      { id: "anthropic/claude-opus-5.6", price: { inputPerM: 4, outputPerM: 20 } },
       { id: "anthropic/claude-sonnet-5", price: { inputPerM: 2, outputPerM: 10 } },
       { id: "openai/gpt-6-sol", price: { inputPerM: 2, outputPerM: 10 } },
       { id: "openai/gpt-6-astra", price: { inputPerM: 10, outputPerM: 50 } },

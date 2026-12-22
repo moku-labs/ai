@@ -19,7 +19,7 @@ export type LlmPrice = {
 };
 
 /**
- * Bundled prices by OpenRouter id: the eight listed models plus two priced
+ * Bundled prices by OpenRouter id: the nine listed models plus two priced
  * ids that `models("prompt-gen")` does not list. Override with
  * `llm:<id>#in` / `llm:<id>#out` in `config.priceOverrides`.
  *
@@ -30,6 +30,7 @@ export type LlmPrice = {
  */
 export const llmPrices: Readonly<Record<string, LlmPrice>> = {
   "anthropic/claude-opus-5.5": { inputPerM: 4, outputPerM: 20 },
+  "anthropic/claude-opus-5.6": { inputPerM: 4, outputPerM: 20 },
   "anthropic/claude-sonnet-5": { inputPerM: 2, outputPerM: 10 },
   "openai/gpt-6-sol": { inputPerM: 2, outputPerM: 10 },
   "openai/gpt-6-astra": { inputPerM: 10, outputPerM: 50 },

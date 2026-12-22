@@ -231,9 +231,9 @@ describe("merged table of every task", () => {
     expect(merged["music:stable-audio-2.5"]).toBe(0.2);
   });
 
-  it("carries two llm: rows per priced model, ten models", () => {
+  it("carries two llm: rows per priced model, eleven models", () => {
     const llmKeys = Object.keys(merged).filter(key => key.startsWith("llm:"));
-    expect(llmKeys).toHaveLength(20);
+    expect(llmKeys).toHaveLength(22);
     expect(merged["llm:anthropic/claude-opus-5.5#in"]).toBe(4);
     expect(merged["llm:anthropic/claude-opus-5.5#out"]).toBe(20);
     expect(merged["llm:google/gemini-2.5-flash#out"]).toBe(2.5);
@@ -292,7 +292,7 @@ describe("task price lookups", () => {
     );
   });
 
-  it("llmPriceRows lists the ten bundled models", () => {
-    expect(Object.keys(llmPriceRows())).toHaveLength(20);
+  it("llmPriceRows lists the eleven bundled models", () => {
+    expect(Object.keys(llmPriceRows())).toHaveLength(22);
   });
 });
